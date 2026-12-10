@@ -12,21 +12,16 @@
 
 # 用户列表(请配置要和bot说话的账号的微信昵称！)
 # 例如：LISTEN_LIST = [['微信名1', '角色1'],['微信名2', '角色2']]
-LISTEN_LIST = [['微信名1', '角色1']]
+LISTEN_LIST = [['微信名1', '角色1'], ['微信名2', '角色2'], ['微信名3', '角色3']]
 
 # DeepSeek API 配置
-DEEPSEEK_API_KEY = 'public'
-# 硅基流动API注册地址，免费15元额度 https://cloud.siliconflow.cn/i/Dlavkw5R
-DEEPSEEK_BASE_URL = 'https://opencode.ai/zen/v1'
-# 硅基流动API的模型
-MODEL = 'space-bunny-free'
+DEEPSEEK_API_KEY = 'YOUR_API_KEY'
+# DeepSeek 官方 API
+DEEPSEEK_BASE_URL = 'https://api.deepseek.com'
+# 官方API的V3模型
+MODEL = 'deepseek-chat'
 # 用户和AI对话轮数
 MAX_GROUPS = 5
-
-# 如果要使用官方的API
-# DEEPSEEK_BASE_URL = 'https://api.deepseek.com'
-# 官方API的V3模型
-# MODEL = 'deepseek-chat'
 
 # 回复最大token
 MAX_TOKEN = 2000
@@ -38,9 +33,9 @@ TEMPERATURE = 0.7
 #   MOONSHOT_BASE_URL = 'https://api.deepseek.com'
 #   MOONSHOT_MODEL = 'deepseek-flash'
 #   下面这个 API Key 填 DeepSeek 官方 Key（与 Chat 的 DEEPSEEK_API_KEY 可以不同）
-MOONSHOT_API_KEY = 'public'
-MOONSHOT_BASE_URL = 'https://opencode.ai/zen/v1'
-MOONSHOT_MODEL = 'space-bunny-free'
+MOONSHOT_API_KEY = 'YOUR_API_KEY'
+MOONSHOT_BASE_URL = 'https://api.deepseek.com'
+MOONSHOT_MODEL = 'deepseek-flash'
 MOONSHOT_TEMPERATURE = 0.5
 ENABLE_IMAGE_RECOGNITION = True
 ENABLE_EMOJI_RECOGNITION = True
@@ -102,18 +97,18 @@ HISTORY_PROFILE_MAX_CHARS = 3000
 
 # 未启用风格档案的用户：启动时先预读一次聊天记录做背景，
 # 之后由模型判断这条消息是否需要更多上下文，需要时再重新读一次
-ENABLE_CONTEXT_FETCH = True
+ENABLE_CONTEXT_FETCH = False
 # 每次读取最近多少条消息
 CONTEXT_MESSAGE_LIMIT = 30
 # 注入的背景文本上限（字符）
 CONTEXT_MAX_CHARS = 2500
 
 # 是否接收全部群聊消息
-ACCEPT_ALL_GROUP_CHAT_MESSAGES = False
+ACCEPT_ALL_GROUP_CHAT_MESSAGES = True
 ENABLE_GROUP_AT_REPLY = True
 ENABLE_GROUP_KEYWORD_REPLY = True
 GROUP_KEYWORD_LIST = ['机器人', '人机']
-GROUP_CHAT_RESPONSE_PROBABILITY = 0
+GROUP_CHAT_RESPONSE_PROBABILITY = 100
 GROUP_KEYWORD_REPLY_IGNORE_PROBABILITY = True
 
 # 登录配置编辑器设置
@@ -138,7 +133,7 @@ USE_VOICE_CALL_FOR_REMINDERS = True
 # 防撤回：挂载后把监听会话的消息镜像到本地（只读微信库 + 写自己的镜像目录，
 # 不驱动界面），对方撤回后用 /撤回 指令可以看到原文。镜像目录见
 # ~/Documents/wechatauto_recall
-ENABLE_RECALL_GUARD = True
+ENABLE_RECALL_GUARD = False
 # 启动时把每个会话最近多少条历史消息补进镜像（0 = 不补）
 RECALL_BACKFILL = 50
 # 撤回轮询间隔（秒）
@@ -150,7 +145,7 @@ ENABLE_RECALL_NOTICE = False
 
 # 文本指令 /朋友圈（或 /pyq）：查看发指令者（或指定昵称）最近的朋友圈动态
 # 读本地 sns.db，不打开微信界面
-ENABLE_MOMENTS_COMMAND = True
+ENABLE_MOMENTS_COMMAND = False
 # /朋友圈 每次返回的条数（也可在指令后面直接跟数字，如「/朋友圈 10」）
 MOMENTS_QUERY_LIMIT = 5
 # /朋友圈互动（或 /pyqi）：查询「谁赞了/评论了你的朋友圈」。含账号社交信息，默认关
@@ -171,7 +166,7 @@ SEARCH_DETECTION_PROMPT = '是否需要查询今天的天气、最新的新闻�
 ONLINE_FIXED_PROMPT = ''
 
 # 是否启用自动抓取消息中URL链接内容的功能
-ENABLE_URL_FETCHING = True
+ENABLE_URL_FETCHING = False
 # 网络请求超时时间 (秒)
 REQUESTS_TIMEOUT = 10
 # 抓取网页时使用的 User-Agent，模拟浏览器防止被屏蔽

@@ -37,3 +37,11 @@ release-*.md
 
 # 单实例锁（运行时生成）
 .bot_instance.lock
+
+# 安装包（超大二进制，不入库）
+setup/*.exe
+
+# 本地运行时数据与备份
+data/assistant.db
+recurring_reminders.json
+*.bak

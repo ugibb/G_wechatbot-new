@@ -1,0 +1,2094 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>微信助手 · 原型</title>
+<style>
+:root{
+  --green:#07C160; --green-deep:#06A852; --green-ink:#078C4C; --green-bg:#E7F6EC;
+  --bg:#F4F6F6; --card:#FFFFFF; --line:#E8ECEE; --line-soft:#F0F3F4;
+  --ink:#14181C; --ink-2:#48515A; --ink-3:#8A939C; --ink-4:#B4BCC3;
+  --red:#E5484D; --red-bg:#FDECEC; --orange:#E8930C; --orange-bg:#FCF2DF;
+  --blue:#2E75E5; --blue-bg:#E8F0FD;
+  --r-lg:16px; --r-md:12px; --r-sm:9px;
+  --shadow:0 1px 2px rgba(16,24,40,.04),0 2px 8px rgba(16,24,40,.04);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{
+  font-family:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+  font-size:14px;color:var(--ink);background:var(--bg);
+  -webkit-font-smoothing:antialiased;min-width:1120px;
+}
+button{font-family:inherit;font-size:inherit;cursor:pointer;border:none;background:none;color:inherit}
+input,select,textarea{font-family:inherit;font-size:inherit;color:inherit;outline:none}
+svg{display:block}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:#D4DADD;border-radius:8px}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ===== 布局 ===== */
+.app{display:flex;height:100vh;overflow:hidden}
+.sidebar{
+  width:228px;flex-shrink:0;background:#FCFDFD;border-right:1px solid var(--line);
+  display:flex;flex-direction:column;overflow-y:auto;padding-bottom:12px;
+}
+.main{flex:1;overflow-y:auto;scroll-behavior:smooth}
+.main-inner{max-width:1240px;margin:0 auto;padding:36px 44px 72px}
+
+/* ===== 品牌 ===== */
+.brand{display:flex;align-items:center;gap:10px;padding:22px 10px 18px 20px}
+.brand-logo{
+  width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#0BD36B,#07A94F);
+  display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0;
+  box-shadow:0 3px 8px rgba(7,193,96,.28);
+}
+.brand-name{font-size:16px;font-weight:700;letter-spacing:.2px}
+.brand-ver{font-size:10px;color:var(--ink-4);margin-top:1px;letter-spacing:.3px}
+
+/* ===== 导航 ===== */
+.nav-group-title{font-size:11px;color:var(--ink-4);letter-spacing:1.2px;padding:14px 22px 6px}
+.nav-item{
+  display:flex;align-items:center;gap:10px;width:calc(100% - 20px);margin:1px 10px;
+  padding:9px 12px;border-radius:var(--r-sm);color:var(--ink-2);font-size:13.5px;
+  text-align:left;transition:background .15s,color .15s;position:relative;
+}
+.nav-item svg{width:18px;height:18px;flex-shrink:0}
+.nav-item:hover{background:#F1F4F4;color:var(--ink)}
+.nav-item.active{background:var(--green-bg);color:var(--green-ink);font-weight:600}
+.nav-badge{
+  margin-left:auto;font-size:11px;font-weight:600;color:var(--green-ink);
+  background:#D9EFE2;border-radius:20px;padding:1px 8px;min-width:26px;text-align:center;
+}
+.nav-item.active .nav-badge{background:#CBE9D7}
+
+/* 侧栏底部账号 */
+.side-account{
+  margin:14px 12px 0;padding:12px;border:1px solid var(--line);border-radius:var(--r-md);
+  display:flex;align-items:center;gap:10px;background:#fff;
+}
+.side-account .meta{flex:1;min-width:0}
+.side-account .nm{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side-account .st{font-size:11px;color:var(--green-ink);display:flex;align-items:center;gap:5px;margin-top:2px}
+
+/* ===== 通用组件 ===== */
+.avatar{
+  width:38px;height:38px;border-radius:11px;flex-shrink:0;color:#fff;font-weight:600;
+  display:flex;align-items:center;justify-content:center;font-size:15px;user-select:none;
+}
+.avatar.sm{width:30px;height:30px;border-radius:9px;font-size:12px}
+.avatar.lg{width:72px;height:72px;border-radius:20px;font-size:28px}
+.a-green{background:linear-gradient(135deg,#3ECF8E,#12A55C)}
+.a-blue{background:linear-gradient(135deg,#6FA8F5,#2E75E5)}
+.a-orange{background:linear-gradient(135deg,#F5B862,#E8930C)}
+.a-purple{background:linear-gradient(135deg,#A78BFA,#7C5CE0)}
+.a-pink{background:linear-gradient(135deg,#F58EA8,#E2557A)}
+.a-gray{background:linear-gradient(135deg,#A8B2BB,#7A868F)}
+
+.dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;display:inline-block}
+.dot-green{background:#12B76A}.dot-gray{background:#C2C9CE}.dot-orange{background:#F5A623}.dot-red{background:#E5484D}
+
+.card{background:var(--card);border-radius:var(--r-lg);box-shadow:var(--shadow);padding:24px 26px}
+.card+.card{margin-top:18px}
+.card-title{font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
+.card-title .hint{font-size:12px;font-weight:400;color:var(--ink-3)}
+.card-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;
+  padding:0 16px;border-radius:var(--r-sm);font-size:13px;font-weight:500;
+  border:1px solid var(--line);background:#fff;color:var(--ink-2);transition:all .15s;white-space:nowrap;
+}
+.btn svg{width:15px;height:15px}
+.btn:hover{border-color:#CBD2D8;background:#F8FAFA}
+.btn-primary{background:var(--green);border-color:var(--green);color:#fff;font-weight:600}
+.btn-primary:hover{background:var(--green-deep);border-color:var(--green-deep)}
+.btn-ghost{border-color:transparent;background:transparent}
+.btn-ghost:hover{background:#F1F4F4}
+.btn-danger{color:var(--red);border-color:#F3C6C7;background:#fff}
+.btn-danger:hover{background:var(--red-bg)}
+.btn-sm{height:30px;padding:0 12px;font-size:12.5px}
+.btn-block{width:100%}
+
+.tag{
+  display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;
+  padding:2px 9px;border-radius:20px;background:#F1F4F4;color:var(--ink-2);white-space:nowrap;
+}
+.tag-green{background:var(--green-bg);color:var(--green-ink)}
+.tag-orange{background:var(--orange-bg);color:#B57408}
+.tag-red{background:var(--red-bg);color:#C93A3E}
+.tag-blue{background:var(--blue-bg);color:#245FBD}
+
+.page-head{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:22px}
+.page-title{font-size:28px;font-weight:700;letter-spacing:.5px}
+.page-sub{font-size:12.5px;color:var(--ink-3);margin-top:7px;display:flex;align-items:center;gap:8px}
+.page-actions{display:flex;gap:10px;padding-top:6px}
+
+/* 筛选栏 */
+.filter-bar{display:flex;align-items:center;gap:14px;margin-bottom:20px}
+.select{
+  display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 14px;
+  background:#fff;border:1px solid var(--line);border-radius:var(--r-sm);
+  font-size:13px;color:var(--ink-2);position:relative;
+}
+.select svg{width:14px;height:14px;color:var(--ink-3)}
+.select select{appearance:none;-webkit-appearance:none;border:none;background:none;font-size:13px;padding-right:2px;cursor:pointer}
+.tabs{display:flex;align-items:center;gap:22px}
+.tab{
+  padding:8px 2px 10px;font-size:13.5px;color:var(--ink-3);position:relative;
+  border-bottom:2px solid transparent;transition:color .15s;
+}
+.tab:hover{color:var(--ink-2)}
+.tab.active{color:var(--green-ink);font-weight:600;border-bottom-color:var(--green)}
+.spacer{flex:1}
+
+.search{
+  display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 14px;min-width:230px;
+  background:#fff;border:1px solid var(--line);border-radius:var(--r-sm);
+}
+.search svg{width:15px;height:15px;color:var(--ink-4);flex-shrink:0}
+.search input{border:none;background:none;width:100%;font-size:13px}
+.search input::placeholder{color:var(--ink-4)}
+
+/* 分节标题（原型图「总览」样式） */
+.section-head{text-align:center;border-bottom:1px solid var(--line);margin:30px 0 30px}
+.section-head span{
+  display:inline-block;color:var(--green-ink);font-size:15px;font-weight:600;
+  padding-bottom:11px;border-bottom:3px solid var(--green);margin-bottom:-2px;
+}
+
+/* 大数字 */
+.metrics{display:flex;gap:80px;justify-content:center;padding:8px 0 4px}
+.metric{text-align:center;min-width:200px}
+.metric-label{font-size:13px;color:var(--ink-2);margin-bottom:10px}
+.metric-value{font-size:52px;font-weight:700;letter-spacing:-1px;line-height:1.05;color:var(--ink)}
+.metric-value.green{color:var(--green-ink)}
+.metric-value small{font-size:15px;font-weight:500;color:var(--ink-3);margin-left:6px;letter-spacing:0}
+
+.note-line{
+  text-align:center;font-size:12px;color:var(--ink-4);margin:26px 0 0;padding:14px 0 0;
+  border-top:1px solid var(--line-soft);
+}
+
+/* 统计小卡 */
+.stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.stat-card{background:#fff;border-radius:var(--r-lg);box-shadow:var(--shadow);padding:20px 22px}
+.stat-card .k{font-size:12px;color:var(--ink-3)}
+.stat-card .v{font-size:28px;font-weight:700;margin-top:8px;letter-spacing:-.5px}
+.stat-card .v small{font-size:12px;font-weight:500;color:var(--ink-3);margin-left:4px}
+.stat-card .t{font-size:11.5px;color:var(--ink-4);margin-top:6px;display:flex;align-items:center;gap:4px}
+.stat-card .t.up{color:var(--green-ink)}
+
+/* 表格 */
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:880px}
+th{
+  text-align:left;font-size:11.5px;font-weight:500;color:var(--ink-3);
+  padding:10px 14px;border-bottom:1px solid var(--line);white-space:nowrap;
+}
+td{padding:13px 14px;border-bottom:1px solid var(--line-soft);font-size:13px;vertical-align:middle}
+tbody tr{transition:background .12s}
+tbody tr:hover{background:#F8FAFA}
+tbody tr:last-child td{border-bottom:none}
+td .cell-main{font-weight:500;color:var(--ink)}
+td .cell-sub{font-size:11.5px;color:var(--ink-3);margin-top:3px}
+td .truncate{max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.ops{display:flex;gap:4px;flex-wrap:nowrap;white-space:nowrap}
+.ops button{font-size:12px;color:var(--ink-3);padding:4px 8px;border-radius:6px;white-space:nowrap;flex-shrink:0}
+.ops button:hover{background:#F1F4F4;color:var(--green-ink)}
+
+/* 开关 */
+.switch{
+  width:40px;height:22px;border-radius:20px;background:#D5DADD;position:relative;
+  transition:background .18s;flex-shrink:0;cursor:pointer;
+}
+.switch::after{
+  content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;
+  background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.18);transition:left .18s;
+}
+.switch.on{background:var(--green)}
+.switch.on::after{left:20px}
+
+/* 进度条 */
+.progress{height:7px;border-radius:20px;background:#EEF1F2;overflow:hidden}
+.progress i{display:block;height:100%;border-radius:20px;background:var(--green)}
+.progress.orange i{background:var(--orange)}
+
+/* 时间线 */
+.timeline{position:relative;padding-left:20px}
+.timeline::before{content:"";position:absolute;left:5px;top:6px;bottom:6px;width:1.5px;background:var(--line)}
+.tl-item{position:relative;padding-bottom:18px}
+.tl-item:last-child{padding-bottom:0}
+.tl-item::before{
+  content:"";position:absolute;left:-19.5px;top:5px;width:9px;height:9px;border-radius:50%;
+  background:#fff;border:2px solid var(--green);
+}
+.tl-time{font-size:11.5px;color:var(--ink-4)}
+.tl-text{font-size:13px;color:var(--ink-2);margin-top:4px;line-height:1.6}
+
+/* 表单 */
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px 20px}
+.form-item label{display:block;font-size:12px;color:var(--ink-3);margin-bottom:7px}
+.input{
+  width:100%;height:38px;padding:0 12px;border:1px solid var(--line);
+  border-radius:var(--r-sm);background:#fff;font-size:13px;transition:border .15s;
+}
+.input:focus{border-color:var(--green)}
+textarea.input{height:auto;padding:10px 12px;resize:vertical;line-height:1.6}
+
+/* 设置行 */
+.setting-row{
+  display:flex;align-items:center;justify-content:space-between;gap:20px;
+  padding:15px 0;border-bottom:1px solid var(--line-soft);
+}
+.setting-row:last-child{border-bottom:none}
+.setting-row .info .nm{font-size:13.5px;font-weight:500}
+.setting-row .info .ds{font-size:11.5px;color:var(--ink-3);margin-top:3px}
+
+/* 提示块 */
+.hint-block{
+  display:flex;gap:10px;padding:14px 16px;border-radius:var(--r-md);
+  background:#F2F8F4;font-size:12.5px;color:var(--ink-2);line-height:1.7;
+}
+.hint-block svg{width:16px;height:16px;flex-shrink:0;margin-top:2px;color:var(--green-ink)}
+.hint-block.orange{background:#FDF6E8}
+.hint-block.orange svg{color:var(--orange)}
+.danger-zone{border:1px solid #F3D4D5;border-radius:var(--r-lg);padding:22px 26px;background:#FFFBFB}
+
+/* 弹窗 & 提示 */
+.modal-mask{
+  position:fixed;inset:0;background:rgba(18,24,28,.42);display:none;
+  align-items:center;justify-content:center;z-index:100;
+}
+.modal-mask.show{display:flex}
+.modal{
+  width:520px;max-height:82vh;overflow-y:auto;background:#fff;border-radius:18px;
+  padding:26px 28px;box-shadow:0 24px 64px rgba(0,0,0,.22);
+}
+.modal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
+.modal-title{font-size:17px;font-weight:700}
+.icon-btn{
+  width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+  color:var(--ink-3);
+}
+.icon-btn:hover{background:#F1F4F4;color:var(--ink)}
+.icon-btn svg{width:16px;height:16px}
+.modal-foot{display:flex;justify-content:flex-end;gap:10px;margin-top:24px}
+.toast{
+  position:fixed;left:50%;bottom:38px;transform:translate(-50%,20px);z-index:200;
+  background:#22282C;color:#fff;font-size:13px;padding:11px 22px;border-radius:12px;
+  display:flex;align-items:center;gap:8px;opacity:0;pointer-events:none;transition:all .25s;
+  box-shadow:0 12px 32px rgba(0,0,0,.25);
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast svg{width:15px;height:15px;color:#3ECF8E}
+
+/* 页面切换 */
+.page{display:none}
+.page.active{display:block;animation:fade .25s ease}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-logo">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15a3 3 0 0 1-3 3H8l-4 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/></svg>
+    </div>
+    <div>
+      <div class="brand-name">微信助手</div>
+      <div class="brand-ver">PROTOTYPE v0.1</div>
+    </div>
+  </div>
+
+  <nav class="nav">
+    <div class="nav-group-title">工作</div>
+    <button class="nav-item" data-page="messages">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15a3 3 0 0 1-3 3H8l-4 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/></svg>
+      消息中心
+    </button>
+    <button class="nav-item" data-page="todo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/><path d="M9 11l3 3 8-8"/></svg>
+      待办处理
+      <span class="nav-badge" id="nav-todo-badge">34</span>
+    </button>
+    <button class="nav-item active" data-page="stats">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>
+      数据统计
+    </button>
+
+    <div class="nav-group-title">客户</div>
+    <button class="nav-item" data-page="contacts">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6S14 16 14.6 19"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.6c2.3.2 4 1.6 4.5 4"/></svg>
+      通讯管理
+    </button>
+    <button class="nav-item" data-page="profiles">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="9" cy="11" r="2.2"/><path d="M5.8 16.2c.5-1.5 1.7-2.3 3.2-2.3s2.7.8 3.2 2.3M15 9.5h4M15 13h3"/></svg>
+      客户档案
+    </button>
+    <button class="nav-item" data-page="calls">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.3 0 .7-.2 1z"/></svg>
+      语音通话
+    </button>
+
+    <div class="nav-group-title">智能</div>
+    <button class="nav-item" data-page="personas">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.5-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>
+      人设管理
+    </button>
+    <button class="nav-item" data-page="knowledge">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M20 17v4H6.5a2.5 2.5 0 0 1-2.5-2.5"/></svg>
+      知识管理
+    </button>
+    <button class="nav-item" data-page="learning">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 9A9 9 0 1 1 3 12"/><path d="M3 4v5h5"/><path d="M12 7.5V12l3 2"/></svg>
+      历史学习
+    </button>
+
+    <div class="nav-group-title">系统</div>
+    <button class="nav-item" data-page="replies">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v5"/></svg>
+      回复记录
+    </button>
+    <button class="nav-item" data-page="account">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.2 4C5.2 4 2 6.6 2 9.9c0 1.8 1 3.4 2.7 4.5L4 17.6l3.2-1.7c.6.1 1.3.2 2 .2h.4"/><path d="M15.2 8.4c3.4 0 6.1 2.3 6.1 5.1 0 1.6-.9 3.1-2.4 4l.7 2.5-2.8-1.4c-.5.1-1 .2-1.6.2-3.4 0-6.1-2.3-6.1-5.2s2.7-5.2 6.1-5.2z"/></svg>
+      微信账号
+    </button>
+    <button class="nav-item" data-page="auth">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.4-3.1 8.2-8 9-4.9-.8-8-4.6-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+      自动授权
+    </button>
+    <button class="nav-item" data-page="logs">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 6h12M8.5 12h12M8.5 18h12"/><circle cx="4.2" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4.2" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4.2" cy="18" r="1" fill="currentColor" stroke="none"/></svg>
+      运行记录
+    </button>
+    <button class="nav-item" data-page="settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.1 5.1l2.1 2.1M16.8 16.8l2.1 2.1M18.9 5.1l-2.1 2.1M7.2 16.8l-2.1 2.1"/></svg>
+      应用设置
+    </button>
+  </nav>
+
+  <div class="side-account">
+    <div class="avatar sm a-green">李</div>
+    <div class="meta">
+      <div class="nm">胡子哥李鑫</div>
+      <div class="st"><span class="dot dot-green"></span>在线 · 托管正常</div>
+    </div>
+  </div>
+</aside>
+
+<main class="main">
+<div class="main-inner">
+<!-- ============ 数据统计 ============ -->
+<section class="page active" id="page-stats">
+  <div class="page-head">
+    <div>
+      <div class="page-title">数据统计</div>
+      <div class="page-sub">胡子哥李鑫 · 本地记录</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn" data-toast="统计报表已导出">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M8 11l4 4 4-4"/><path d="M4 19h16"/></svg>
+        导出报表
+      </button>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <label class="select">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 19.5c.7-3.3 3.2-5 6.5-5s5.8 1.7 6.5 5"/></svg>
+      <select id="stats-account">
+        <option>当前账号</option>
+        <option>全部账号</option>
+      </select>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+    </label>
+    <div class="tabs" id="stats-range-tabs">
+      <button class="tab" data-range="today">今日</button>
+      <button class="tab active" data-range="week">近7天</button>
+      <button class="tab" data-range="month">近30天</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="section-head"><span>总览</span></div>
+    <div class="metrics">
+      <div class="metric">
+        <div class="metric-label">已接收消息</div>
+        <div class="metric-value" id="m-recv">7,126<small>条</small></div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">已核实回复</div>
+        <div class="metric-value green" id="m-reply">190<small>条</small></div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">在线托管时长</div>
+        <div class="metric-value" id="m-online">42.6<small>小时</small></div>
+      </div>
+    </div>
+    <div class="note-line">在线且托管正常才计时；暂停、断线、休眠不计入。当前统计口径为本地记录，仅供自查参考。</div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div class="card-title">助手工作趋势 <span class="hint">已接收消息 · 按日统计</span></div>
+      <div class="tabs" id="chart-legend">
+        <span class="tab active" style="border:none;padding:0;color:var(--ink-2);font-size:12px"><span class="dot dot-green" style="margin-right:6px"></span>消息量</span>
+      </div>
+    </div>
+    <div id="trend-chart"></div>
+  </div>
+
+  <div class="stat-grid" style="margin-top:18px">
+    <div class="stat-card">
+      <div class="k">自动回复</div>
+      <div class="v">152<small>条</small></div>
+      <div class="t up">占已回复 80%</div>
+    </div>
+    <div class="stat-card">
+      <div class="k">人工确认后回复</div>
+      <div class="v">38<small>条</small></div>
+      <div class="t">占已回复 20%</div>
+    </div>
+    <div class="stat-card">
+      <div class="k">平均响应时间</div>
+      <div class="v">4.2<small>秒</small></div>
+      <div class="t up">较上周 -0.8s</div>
+    </div>
+    <div class="stat-card">
+      <div class="k">托管正常率</div>
+      <div class="v">99.2<small>%</small></div>
+      <div class="t">中断 2 次 · 共 21 分钟</div>
+    </div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:18px;margin-top:18px">
+    <div class="card" style="margin:0">
+      <div class="card-head"><div class="card-title">消息时段分布</div></div>
+      <div id="hour-chart"></div>
+    </div>
+    <div class="card" style="margin:0">
+      <div class="card-head"><div class="card-title">热门联系人 TOP5</div></div>
+      <div id="top-contacts"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 消息中心 ============ -->
+<section class="page" id="page-messages">
+  <div class="page-head">
+    <div>
+      <div class="page-title">消息中心</div>
+      <div class="page-sub">胡子哥李鑫 · 实时同步微信消息</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn" data-toast="全部会话已标记为已读">全部已读</button>
+      <button class="btn" data-toast="消息记录已导出">导出记录</button>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <div class="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input type="text" placeholder="搜索联系人或聊天内容">
+    </div>
+    <div class="tabs" data-tabs>
+      <button class="tab active">全部</button>
+      <button class="tab">未读 <b style="color:var(--green-ink)">12</b></button>
+      <button class="tab">私聊</button>
+      <button class="tab">群聊</button>
+    </div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:320px 1fr;gap:18px;align-items:start">
+    <div class="card" style="padding:10px">
+      <div id="chat-list"></div>
+    </div>
+    <div class="card" style="padding:0;overflow:hidden">
+      <div style="display:flex;align-items:center;gap:12px;padding:18px 22px;border-bottom:1px solid var(--line-soft)">
+        <div class="avatar a-blue" id="chat-head-av">周</div>
+        <div style="flex:1">
+          <div style="font-weight:600;font-size:15px" id="chat-head-name">李明</div>
+          <div style="font-size:11.5px;color:var(--green-ink);margin-top:3px;display:flex;align-items:center;gap:6px"><span class="dot dot-green"></span>自动回复已授权 · 托管正常</div>
+        </div>
+        <button class="btn btn-sm" data-modal="chat-profile">查看档案</button>
+        <button class="btn btn-sm" data-toast="已暂停该会话的自动回复">暂停自动</button>
+      </div>
+      <div id="chat-body" style="height:432px;overflow-y:auto;padding:22px 26px;background:#FAFBFB"></div>
+      <div style="padding:16px 22px;border-top:1px solid var(--line-soft);background:#fff">
+        <div style="background:var(--green-bg);border:1px solid #CFEBD9;border-radius:var(--r-md);padding:13px 16px;display:flex;align-items:center;gap:14px">
+          <span class="tag tag-green">AI 建议</span>
+          <div style="flex:1;font-size:13px;color:var(--ink-2)" id="ai-suggest">在的李哥，报价单我已经整理好了，基础版一年 3800，含两次上门服务。您看下午方便的话我发您详细版？</div>
+          <button class="btn btn-sm btn-primary" data-toast="已采用 AI 建议并发送">采用发送</button>
+          <button class="btn btn-sm" data-toast="已换一条建议">换一条</button>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:12px">
+          <textarea class="input" rows="2" style="flex:1;height:auto;resize:none" placeholder="输入回复内容，Ctrl + Enter 发送…"></textarea>
+          <button class="btn btn-primary" style="height:auto;align-self:stretch;padding:0 22px" data-toast="消息已发送">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10.5 13.5M21 3l-6.5 18-4-8-8-4z"/></svg>
+            发送
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- ============ 待办处理 ============ -->
+<section class="page" id="page-todo">
+  <div class="page-head">
+    <div>
+      <div class="page-title">待办处理</div>
+      <div class="page-sub">34 条待确认 · 自动回复需人工核实后才会发送</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn" data-modal="todo-rules">处理规则</button>
+      <button class="btn btn-primary" data-toast="已批量通过 34 条待办">批量通过</button>
+    </div>
+  </div>
+
+  <div class="stat-grid" style="margin-bottom:18px">
+    <div class="stat-card"><div class="k">待处理</div><div class="v" id="todo-pending">34<small>条</small></div><div class="t">最早 1 条已等待 26 分钟</div></div>
+    <div class="stat-card"><div class="k">今日已处理</div><div class="v">18<small>条</small></div><div class="t up">通过 16 · 忽略 2</div></div>
+    <div class="stat-card"><div class="k">平均处理时长</div><div class="v">2.4<small>分钟</small></div><div class="t">目标 5 分钟内</div></div>
+    <div class="stat-card"><div class="k">本周采纳率</div><div class="v">92<small>%</small></div><div class="t up">AI 建议直接可用</div></div>
+  </div>
+
+  <div class="filter-bar">
+    <div class="tabs" data-tabs>
+      <button class="tab active">待处理 <b style="color:var(--green-ink)">34</b></button>
+      <button class="tab">已处理</button>
+      <button class="tab">已忽略</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input type="text" placeholder="搜索联系人或内容">
+    </div>
+  </div>
+
+  <div class="hint-block orange" style="margin-bottom:16px">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9.5 17H2.5z"/><path d="M12 10v4M12 17.2v.1"/></svg>
+    <div>涉及<strong>转账、链接、敏感话题</strong>的消息一律进入待办，由你确认后才回复；免打扰时段（23:00 - 07:00）的消息顺延到次日处理。</div>
+  </div>
+
+  <div id="todo-list">
+    <div class="card todo-card" style="margin-bottom:14px">
+      <div style="display:flex;align-items:center;gap:12px">
+        <div class="avatar a-blue">周</div>
+        <div style="flex:1">
+          <div style="font-weight:600">李明 <span class="tag tag-green" style="margin-left:6px">私聊</span> <span class="tag tag-orange">涉及报价</span></div>
+          <div style="font-size:11.5px;color:var(--ink-3);margin-top:3px">今天 09:41 · 已等待 12 分钟</div>
+        </div>
+        <button class="btn btn-sm">原聊天记录</button>
+      </div>
+      <div style="margin-top:14px;padding:13px 16px;background:#F7F9F9;border-radius:var(--r-md);font-size:13px;color:var(--ink-2)">
+        <span style="color:var(--ink-3);font-size:11.5px;margin-right:8px">收到</span>在吗？想问下上次说的那个方案报价，大概什么价位？
+      </div>
+      <div style="margin-top:10px;padding:13px 16px;background:var(--green-bg);border-radius:var(--r-md);font-size:13px;color:var(--ink-2);display:flex;gap:12px;align-items:flex-start">
+        <span class="tag tag-green" style="flex-shrink:0">AI 建议</span>
+        <div style="flex:1">在的李哥，报价单我已经整理好了，基础版一年 3800，含两次上门服务。您看下午方便的话我发您详细版？</div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:16px">
+        <button class="btn btn-primary todo-act" data-act="pass">通过并发送</button>
+        <button class="btn todo-act" data-act="edit">编辑后发送</button>
+        <div class="spacer"></div>
+        <button class="btn btn-ghost todo-act" data-act="ignore" style="color:var(--ink-3)">忽略</button>
+      </div>
+    </div>
+
+    <div class="card todo-card" style="margin-bottom:14px">
+      <div style="display:flex;align-items:center;gap:12px">
+        <div class="avatar a-orange">三</div>
+        <div style="flex:1">
+          <div style="font-weight:600">快乐一家 <span class="tag" style="margin-left:6px">群聊</span></div>
+          <div style="font-size:11.5px;color:var(--ink-3);margin-top:3px">今天 11:20 · 群成员「小美」发起</div>
+        </div>
+        <button class="btn btn-sm">原聊天记录</button>
+      </div>
+      <div style="margin-top:14px;padding:13px 16px;background:#F7F9F9;border-radius:var(--r-md);font-size:13px;color:var(--ink-2)">
+        <span style="color:var(--ink-3);font-size:11.5px;margin-right:8px">收到</span>周末有人一起去爬山吗？带上娃那种～
+      </div>
+      <div style="margin-top:10px;padding:13px 16px;background:var(--green-bg);border-radius:var(--r-md);font-size:13px;color:var(--ink-2);display:flex;gap:12px;align-items:flex-start">
+        <span class="tag tag-green" style="flex-shrink:0">AI 建议</span>
+        <div style="flex:1">算我一个！几点出发？我带两箱水，娃的零食我也包了哈哈</div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:16px">
+        <button class="btn btn-primary todo-act" data-act="pass">通过并发送</button>
+        <button class="btn todo-act" data-act="edit">编辑后发送</button>
+        <div class="spacer"></div>
+        <button class="btn btn-ghost todo-act" data-act="ignore" style="color:var(--ink-3)">忽略</button>
+      </div>
+    </div>
+
+    <div class="card todo-card">
+      <div style="display:flex;align-items:center;gap:12px">
+        <div class="avatar a-pink">李</div>
+        <div style="flex:1">
+          <div style="font-weight:600">李阿姨 <span class="tag tag-green" style="margin-left:6px">私聊</span> <span class="tag tag-red">高风险 · 涉及转账</span></div>
+          <div style="font-size:11.5px;color:var(--ink-3);margin-top:3px">今天 12:02 · 已等待 26 分钟</div>
+        </div>
+        <button class="btn btn-sm">原聊天记录</button>
+      </div>
+      <div style="margin-top:14px;padding:13px 16px;background:#F7F9F9;border-radius:var(--r-md);font-size:13px;color:var(--ink-2)">
+        <span style="color:var(--ink-3);font-size:11.5px;margin-right:8px">收到</span>小鑫啊，我把 500 块先转给你，你帮我垫一下那个款
+      </div>
+      <div style="margin-top:10px;padding:13px 16px;background:var(--green-bg);border-radius:var(--r-md);font-size:13px;color:var(--ink-2);display:flex;gap:12px;align-items:flex-start">
+        <span class="tag tag-green" style="flex-shrink:0">AI 建议</span>
+        <div style="flex:1">阿姨不用转钱哈，有什么事您直接跟我说就行，能帮的我肯定帮～</div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:16px">
+        <button class="btn btn-primary todo-act" data-act="pass">通过并发送</button>
+        <button class="btn todo-act" data-act="edit">编辑后发送</button>
+        <div class="spacer"></div>
+        <button class="btn btn-ghost todo-act" data-act="ignore" style="color:var(--ink-3)">忽略</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 通讯管理 ============ -->
+<section class="page" id="page-contacts">
+  <div class="page-head">
+    <div>
+      <div class="page-title">通讯管理</div>
+      <div class="page-sub">共 486 位联系人 · 32 个群聊 · 本月新增 41</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn" data-toast="通讯录已导出">导出</button>
+      <button class="btn btn-primary" data-modal="new-contact">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        新增联系人
+      </button>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <div class="tabs" data-tabs>
+      <button class="tab active">全部</button>
+      <button class="tab">私聊 454</button>
+      <button class="tab">群聊 32</button>
+      <button class="tab">重点客户 28</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input type="text" placeholder="搜索昵称 / 备注 / 微信号" data-filter-table="contacts-table">
+    </div>
+  </div>
+
+  <div class="card" style="padding:8px 12px">
+    <div class="table-wrap">
+      <table id="contacts-table">
+        <thead>
+          <tr><th>联系人</th><th>微信号</th><th>类型</th><th>标签</th><th>最近联系</th><th>累计消息</th><th>自动回复</th><th style="width:130px">操作</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-blue">周</div><div><div class="cell-main">李明</div><div class="cell-sub">备注：李哥 · 宏图建材</div></div></div></td>
+            <td style="color:var(--ink-3)">wxid_liming</td>
+            <td><span class="tag tag-green">重点客户</span></td>
+            <td><span class="tag">长期合作</span> <span class="tag">建材</span></td>
+            <td>今天 09:41</td>
+            <td>986</td>
+            <td><div class="switch on"></div></td>
+            <td><div class="ops"><button data-modal="chat-profile">档案</button><button data-page-jump="messages">消息</button><button>更多</button></div></td>
+          </tr>
+          <tr>
+            <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-orange">三</div><div><div class="cell-main">快乐一家</div><div class="cell-sub">群聊 · 12 位成员</div></div></div></td>
+            <td style="color:var(--ink-3)">12345678@chatroom</td>
+            <td><span class="tag">群聊</span></td>
+            <td><span class="tag">家庭</span> <span class="tag">活跃</span></td>
+            <td>今天 11:20</td>
+            <td>1,204</td>
+            <td><div class="switch on"></div></td>
+            <td><div class="ops"><button data-modal="chat-profile">档案</button><button data-page-jump="messages">消息</button><button>更多</button></div></td>
+          </tr>
+          <tr>
+            <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-pink">王</div><div><div class="cell-main">王姐</div><div class="cell-sub">备注：王姐 · 老客户</div></div></div></td>
+            <td style="color:var(--ink-3)">wangjie_0621</td>
+            <td><span class="tag tag-blue">客户</span></td>
+            <td><span class="tag">售后</span></td>
+            <td>今天 13:05</td>
+            <td>742</td>
+            <td><div class="switch on"></div></td>
+            <td><div class="ops"><button data-modal="chat-profile">档案</button><button data-page-jump="messages">消息</button><button>更多</button></div></td>
+          </tr>
+          <tr>
+            <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-purple">陈</div><div><div class="cell-main">陈总</div><div class="cell-sub">备注：陈总 · 鑫达物流</div></div></div></td>
+            <td style="color:var(--ink-3)">chen_zong88</td>
+            <td><span class="tag tag-green">重点客户</span></td>
+            <td><span class="tag">合同洽谈</span></td>
+            <td>昨天 20:11</td>
+            <td>610</td>
+            <td><div class="switch"></div></td>
+            <td><div class="ops"><button data-modal="chat-profile">档案</button><button data-page-jump="messages">消息</button><button>更多</button></div></td>
+          </tr>
+          <tr>
+            <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-green">抽</div><div><div class="cell-main">抽象的女的</div><div class="cell-sub">备注：小雨</div></div></div></td>
+            <td style="color:var(--ink-3)">xiaoyu_0417</td>
+            <td><span class="tag tag-blue">客户</span></td>
+            <td><span class="tag">高频</span></td>
+            <td>昨天 18:47</td>
+            <td>528</td>
+            <td><div class="switch on"></div></td>
+            <td><div class="ops"><button data-modal="chat-profile">档案</button><button data-page-jump="messages">消息</button><button>更多</button></div></td>
+          </tr>
+          <tr>
+            <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-gray">张</div><div><div class="cell-main">老张</div><div class="cell-sub">备注：张师傅</div></div></div></td>
+            <td style="color:var(--ink-3)">laozhang_88</td>
+            <td><span class="tag">普通</span></td>
+            <td><span class="tag">安装</span></td>
+            <td>12-06 15:30</td>
+            <td>316</td>
+            <td><div class="switch"></div></td>
+            <td><div class="ops"><button data-modal="chat-profile">档案</button><button data-page-jump="messages">消息</button><button>更多</button></div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 客户档案 ============ -->
+<section class="page" id="page-profiles">
+  <div class="page-head">
+    <div>
+      <div class="page-title">客户档案</div>
+      <div class="page-sub">每位客户一份档案 · 记录背景、意向与跟进历史</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn btn-primary" data-modal="new-profile">新建档案</button>
+    </div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:300px 1fr;gap:18px;align-items:start">
+    <div class="card" style="padding:10px">
+      <div class="search" style="min-width:0;margin:6px 6px 10px">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        <input type="text" placeholder="搜索客户">
+      </div>
+      <div id="profile-list"></div>
+    </div>
+
+    <div>
+      <div class="card">
+        <div style="display:flex;align-items:center;gap:18px">
+          <div class="avatar lg a-blue">周</div>
+          <div style="flex:1">
+            <div style="display:flex;align-items:center;gap:10px">
+              <div style="font-size:21px;font-weight:700">李明</div>
+              <span class="tag tag-green">重点客户</span>
+              <span class="tag">长期合作</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--ink-3);margin-top:8px">宏图建材 · 采购负责人 · 2023-05 认识于展会</div>
+          </div>
+          <button class="btn" data-page-jump="messages">发起聊天</button>
+          <button class="btn btn-primary" data-modal="edit-profile">编辑档案</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:24px">
+          <div style="padding:14px 16px;background:#F7F9F9;border-radius:var(--r-md)"><div style="font-size:11px;color:var(--ink-3)">手机</div><div style="font-size:13.5px;font-weight:500;margin-top:6px">138****6721</div></div>
+          <div style="padding:14px 16px;background:#F7F9F9;border-radius:var(--r-md)"><div style="font-size:11px;color:var(--ink-3)">累计成交</div><div style="font-size:13.5px;font-weight:500;margin-top:6px">12 单 · ¥86,400</div></div>
+          <div style="padding:14px 16px;background:#F7F9F9;border-radius:var(--r-md)"><div style="font-size:11px;color:var(--ink-3)">最近联系</div><div style="font-size:13.5px;font-weight:500;margin-top:6px">今天 09:41</div></div>
+          <div style="padding:14px 16px;background:#F7F9F9;border-radius:var(--r-md)"><div style="font-size:11px;color:var(--ink-3)">回复偏好</div><div style="font-size:13.5px;font-weight:500;margin-top:6px">文字 · 上午时段</div></div>
+        </div>
+
+        <div style="margin-top:22px">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <div style="font-size:13px;font-weight:600">成交意向度</div>
+            <div style="font-size:13px;font-weight:700;color:var(--green-ink)">80%</div>
+          </div>
+          <div class="progress" style="margin-top:10px"><i style="width:80%"></i></div>
+        </div>
+
+        <div class="hint-block" style="margin-top:22px">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.4-3.1 8.2-8 9-4.9-.8-8-4.6-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+          <div><strong>备注：</strong>价格敏感但履约准时，谈事喜欢语音。每年 3 月集中采购，报价前先确认是否含税。忌讳周五下午打电话。</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">跟进记录</div>
+          <button class="btn btn-sm" data-toast="跟进记录已添加">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            添加记录
+          </button>
+        </div>
+        <div class="timeline">
+          <div class="tl-item">
+            <div class="tl-time">今天 09:43</div>
+            <div class="tl-text">询价方案报价。已发送基础版年费 3800 的口径，待其回复后安排详细报价单。</div>
+          </div>
+          <div class="tl-item">
+            <div class="tl-time">12-04 16:20</div>
+            <div class="tl-text">电话沟通 12 分钟，确认 3 月采购计划提前到 2 月底。关注点：含税价与上门安装次数。</div>
+          </div>
+          <div class="tl-item">
+            <div class="tl-time">11-26 10:05</div>
+            <div class="tl-text">完成第 12 单（¥9,800），回访满意。赠送一次上门保养以巩固关系。</div>
+          </div>
+          <div class="tl-item">
+            <div class="tl-time">11-18 14:32</div>
+            <div class="tl-text">嫌上一批报价偏高，对比了两家同行。最终以「含税 + 多一次上门」促成。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 语音通话 ============ -->
+<section class="page" id="page-calls">
+  <div class="page-head">
+    <div>
+      <div class="page-title">语音通话</div>
+      <div class="page-sub">通话记录自动归档 · 支持录音与转写留存</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn" data-toast="通话记录已导出">导出记录</button>
+    </div>
+  </div>
+
+  <div class="stat-grid" style="margin-bottom:18px">
+    <div class="stat-card"><div class="k">本周通话</div><div class="v">12<small>次</small></div><div class="t up">较上周 +3</div></div>
+    <div class="stat-card"><div class="k">总通话时长</div><div class="v">3<small>小时</small>42<small>分</small></div><div class="t">平均单次 18 分钟</div></div>
+    <div class="stat-card"><div class="k">未接来电</div><div class="v" style="color:var(--red)">2<small>次</small></div><div class="t">均已回拨</div></div>
+    <div class="stat-card"><div class="k">录音转写</div><div class="v">12<small>份</small></div><div class="t up">已全部归档</div></div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:18px;align-items:start">
+    <div class="card" style="padding:8px 12px">
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>通话对象</th><th>类型</th><th>时间</th><th>时长</th><th>录音 / 转写</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-blue">周</div><div class="cell-main">李明</div></div></td>
+              <td><span class="tag tag-green">呼出</span></td>
+              <td>今天 09:52</td><td>12 分 36 秒</td>
+              <td><div class="ops"><button data-toast="播放录音：李明 12-09">▶ 录音</button><button data-toast="转写已打开">转写</button></div></td>
+            </tr>
+            <tr>
+              <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-purple">陈</div><div class="cell-main">陈总</div></div></td>
+              <td><span class="tag tag-blue">呼入</span></td>
+              <td>昨天 20:15</td><td>28 分 04 秒</td>
+              <td><div class="ops"><button data-toast="播放录音：陈总 12-08">▶ 录音</button><button data-toast="转写已打开">转写</button></div></td>
+            </tr>
+            <tr>
+              <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-pink">王</div><div class="cell-main">王姐</div></div></td>
+              <td><span class="tag tag-red">未接</span></td>
+              <td>昨天 15:33</td><td>—</td>
+              <td><div class="ops"><button data-toast="已回拨王姐">回拨</button></div></td>
+            </tr>
+            <tr>
+              <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-orange">三</div><div class="cell-main">快乐一家 · 大宝</div></div></td>
+              <td><span class="tag tag-blue">呼入</span></td>
+              <td>12-07 19:02</td><td>6 分 51 秒</td>
+              <td><div class="ops"><button data-toast="播放录音：大宝 12-07">▶ 录音</button><button data-toast="转写已打开">转写</button></div></td>
+            </tr>
+            <tr>
+              <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-gray">张</div><div class="cell-main">老张</div></div></td>
+              <td><span class="tag tag-green">呼出</span></td>
+              <td>12-06 15:40</td><td>22 分 18 秒</td>
+              <td><div class="ops"><button data-toast="播放录音：老张 12-06">▶ 录音</button><button data-toast="转写已打开">转写</button></div></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">通话设置</div></div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">通话录音</div><div class="ds">自动保存到本地，仅自己可见</div></div>
+        <div class="switch on"></div>
+      </div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">语音转文字</div><div class="ds">通话结束后自动生成文字纪要</div></div>
+        <div class="switch on"></div>
+      </div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">未接提醒</div><div class="ds">未接来电进入待办处理</div></div>
+        <div class="switch on"></div>
+      </div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">来电自动接听</div><div class="ds">仅对白名单联系人生效</div></div>
+        <div class="switch"></div>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- ============ 人设管理 ============ -->
+<section class="page" id="page-personas">
+  <div class="page-head">
+    <div>
+      <div class="page-title">人设管理</div>
+      <div class="page-sub">人设决定助手的说话风格 · 可为不同联系人分配不同人设</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn btn-primary" data-modal="new-persona">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        新建人设
+      </button>
+    </div>
+  </div>
+
+  <div class="hint-block" style="margin-bottom:18px">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 2.5"/></svg>
+    <div>当前使用中人设：<strong>抽象的女的</strong>（绑定 2 位联系人）。切换人设后立即生效，历史记录学习会按人设分别沉淀。</div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:18px">
+    <div class="card" style="margin:0">
+      <div style="display:flex;align-items:center;gap:14px">
+        <div class="avatar lg a-green">抽</div>
+        <div style="flex:1">
+          <div style="display:flex;align-items:center;gap:8px">
+            <div style="font-size:17px;font-weight:700">抽象的女的</div>
+            <span class="tag tag-green">使用中</span>
+            <span class="tag tag-blue">默认</span>
+          </div>
+          <div style="font-size:12px;color:var(--ink-3);margin-top:7px">活泼外放 · 接地气 · 爱用语气词和表情包</div>
+        </div>
+        <button class="btn btn-sm" data-modal="edit-persona">编辑</button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:7px;margin-top:18px">
+        <span class="tag tag-green">称呼：哥 / 姐 / 阿姨</span>
+        <span class="tag">口头禅：哈哈哈 / 绝了</span>
+        <span class="tag">回复偏短</span>
+        <span class="tag">表情包频率：高</span>
+        <span class="tag tag-orange">禁区：政治 / 转账 / 承诺</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line-soft);font-size:12px;color:var(--ink-3)">
+        <span>绑定联系人：</span>
+        <span class="avatar sm a-blue" style="width:24px;height:24px;font-size:10px;border-radius:7px">周</span>
+        <span class="avatar sm a-orange" style="width:24px;height:24px;font-size:10px;border-radius:7px">三</span>
+        <span style="color:var(--ink-2)">李明、快乐一家</span>
+      </div>
+    </div>
+
+    <div class="card" style="margin:0">
+      <div style="display:flex;align-items:center;gap:14px">
+        <div class="avatar lg a-orange">大</div>
+        <div style="flex:1">
+          <div style="display:flex;align-items:center;gap:8px">
+            <div style="font-size:17px;font-weight:700">大哥</div>
+            <span class="tag">未启用</span>
+          </div>
+          <div style="font-size:12px;color:var(--ink-3);margin-top:7px">稳重直接 · 少寒暄 · 有事说事</div>
+        </div>
+        <button class="btn btn-sm btn-primary" data-toast="人设「大哥」已设为当前使用">设为使用</button>
+        <button class="btn btn-sm" data-modal="edit-persona">编辑</button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:7px;margin-top:18px">
+        <span class="tag">称呼：兄弟 / 老弟</span>
+        <span class="tag">回复简短</span>
+        <span class="tag">不发表情包</span>
+        <span class="tag">商务场景优先</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line-soft);font-size:12px;color:var(--ink-3)">
+        <span>绑定联系人：</span><span style="color:var(--ink-2)">陈总、老张</span>
+      </div>
+    </div>
+
+    <div class="card" style="margin:0">
+      <div style="display:flex;align-items:center;gap:14px">
+        <div class="avatar lg a-blue">角</div>
+        <div style="flex:1">
+          <div style="display:flex;align-items:center;gap:8px">
+            <div style="font-size:17px;font-weight:700">角色1 · 客服模式</div>
+            <span class="tag">未启用</span>
+          </div>
+          <div style="font-size:12px;color:var(--ink-3);margin-top:7px">礼貌专业 · 首句带称呼 · 结尾带跟进</div>
+        </div>
+        <button class="btn btn-sm btn-primary" data-toast="人设「角色1」已设为当前使用">设为使用</button>
+        <button class="btn btn-sm" data-modal="edit-persona">编辑</button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:7px;margin-top:18px">
+        <span class="tag">称呼：您</span>
+        <span class="tag">禁用口语词</span>
+        <span class="tag tag-green">知识库优先</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line-soft);font-size:12px;color:var(--ink-3)">
+        <span>绑定联系人：</span><span style="color:var(--ink-2)">王姐</span>
+      </div>
+    </div>
+
+    <div class="card" style="margin:0;border:1.5px dashed var(--line);box-shadow:none;background:#FBFCFC;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:230px;cursor:pointer" data-modal="new-persona">
+      <div style="width:46px;height:46px;border-radius:14px;background:var(--green-bg);display:flex;align-items:center;justify-content:center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--green-ink)" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      </div>
+      <div style="font-size:13.5px;font-weight:600;color:var(--ink-2)">新建人设</div>
+      <div style="font-size:11.5px;color:var(--ink-3)">设定说话风格，支持从聊天记录一键学习</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:18px">
+    <div class="card-head"><div class="card-title">通用回复规则 <span class="hint">对全部人设生效</span></div></div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">先称呼后说话</div><div class="ds">回复开头带上对方称呼，更像本人</div></div>
+      <div class="switch on"></div>
+    </div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">回复长度跟随对方</div><div class="ds">对方发长段时适当回长，避免答非所问</div></div>
+      <div class="switch on"></div>
+    </div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">禁用 AI 味表达</div><div class="ds">屏蔽「作为AI」「根据您的描述」等表达</div></div>
+      <div class="switch on"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 知识管理 ============ -->
+<section class="page" id="page-knowledge">
+  <div class="page-head">
+    <div>
+      <div class="page-title">知识管理</div>
+      <div class="page-sub">328 条知识 · 12 个分类 · 本周被引用 94 次</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn" data-toast="请选择要导入的文件">导入文档</button>
+      <button class="btn btn-primary" data-modal="new-knowledge">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        新增条目
+      </button>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <div class="tabs" data-tabs>
+      <button class="tab active">全部</button>
+      <button class="tab">产品问答</button>
+      <button class="tab">常用话术</button>
+      <button class="tab">报价与政策</button>
+      <button class="tab">资料文档</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input type="text" placeholder="搜索知识点、关键词" data-filter-table="knowledge-table">
+    </div>
+  </div>
+
+  <div class="card" style="padding:8px 12px">
+    <div class="table-wrap">
+      <table id="knowledge-table">
+        <thead><tr><th>知识点</th><th>分类</th><th>关键词</th><th>引用</th><th>更新时间</th><th style="width:130px">操作</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><div class="cell-main">2026 年度报价单（基础版 / 旗舰版）</div><div class="cell-sub">基础版 3800/年，旗舰版 6800/年，均含上门</div></td>
+            <td><span class="tag tag-blue">报价与政策</span></td>
+            <td><span class="tag">报价</span> <span class="tag">价格</span> <span class="tag">多少钱</span></td>
+            <td>37</td><td>12-08</td>
+            <td><div class="ops"><button data-modal="edit-knowledge">编辑</button><button data-toast="已删除该条目">删除</button></div></td>
+          </tr>
+          <tr>
+            <td><div class="cell-main">售后服务范围与响应时效</div><div class="cell-sub">工作日 9:00-18:00，48 小时内上门</div></td>
+            <td><span class="tag">产品问答</span></td>
+            <td><span class="tag">售后</span> <span class="tag">保修</span></td>
+            <td>26</td><td>12-05</td>
+            <td><div class="ops"><button data-modal="edit-knowledge">编辑</button><button data-toast="已删除该条目">删除</button></div></td>
+          </tr>
+          <tr>
+            <td><div class="cell-main">常用开场白合集</div><div class="cell-sub">10 条开场话术，按场景分类</div></td>
+            <td><span class="tag tag-green">常用话术</span></td>
+            <td><span class="tag">开场</span> <span class="tag">打招呼</span></td>
+            <td>18</td><td>12-02</td>
+            <td><div class="ops"><button data-modal="edit-knowledge">编辑</button><button data-toast="已删除该条目">删除</button></div></td>
+          </tr>
+          <tr>
+            <td><div class="cell-main">砍价应对策略</div><div class="cell-sub">三种让步梯度 + 话术模板</div></td>
+            <td><span class="tag tag-green">常用话术</span></td>
+            <td><span class="tag">砍价</span> <span class="tag">便宜</span> <span class="tag">优惠</span></td>
+            <td>9</td><td>11-28</td>
+            <td><div class="ops"><button data-modal="edit-knowledge">编辑</button><button data-toast="已删除该条目">删除</button></div></td>
+          </tr>
+          <tr>
+            <td><div class="cell-main">产品安装与使用说明（PDF）</div><div class="cell-sub">32 页图文说明，含常见故障排查</div></td>
+            <td><span class="tag">资料文档</span></td>
+            <td><span class="tag">安装</span> <span class="tag">说明书</span></td>
+            <td>4</td><td>11-20</td>
+            <td><div class="ops"><button data-modal="edit-knowledge">编辑</button><button data-toast="已删除该条目">删除</button></div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 历史学习 ============ -->
+<section class="page" id="page-learning">
+  <div class="page-head">
+    <div>
+      <div class="page-title">历史学习</div>
+      <div class="page-sub">从你的聊天记录里学习语气与习惯，让回复越来越像你</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn" data-modal="learn-settings">学习设置</button>
+      <button class="btn btn-primary" data-toast="已开始学习：增量读取最近 30 天聊天记录">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 9A9 9 0 1 1 3 12"/><path d="M3 4v5h5"/><path d="M12 7.5V12l3 2"/></svg>
+        开始学习
+      </button>
+    </div>
+  </div>
+
+  <div class="stat-grid" style="margin-bottom:18px">
+    <div class="stat-card"><div class="k">已学习聊天记录</div><div class="v">12,846<small>条</small></div><div class="t up">本周新增 1,204</div></div>
+    <div class="stat-card"><div class="k">风格档案</div><div class="v">4<small>个</small></div><div class="t">覆盖 5 位联系人</div></div>
+    <div class="stat-card"><div class="k">学词量</div><div class="v">2,317<small>个</small></div><div class="t">高频表达 486 条</div></div>
+    <div class="stat-card"><div class="k">最近学习</div><div class="v" style="font-size:20px;padding-top:8px">今天 08:30</div><div class="t">自动增量 · 每日一次</div></div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:1.4fr 1fr;gap:18px;align-items:start">
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">学习任务</div>
+        <div class="tabs" data-tabs>
+          <button class="tab active">全部</button>
+          <button class="tab">进行中</button>
+          <button class="tab">已完成</button>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div style="display:flex;align-items:center;gap:14px;padding:15px 16px;background:#F7F9F9;border-radius:var(--r-md)">
+          <div class="avatar a-blue">周</div>
+          <div style="flex:1">
+            <div style="display:flex;align-items:center;gap:8px"><span style="font-weight:600;font-size:13.5px">李明</span><span class="tag tag-green">已完成</span></div>
+            <div style="font-size:11.5px;color:var(--ink-3);margin-top:5px">已学习 1,204 条 · 风格档案已更新 · 今天 08:30</div>
+          </div>
+          <button class="btn btn-sm" data-toast="已重新开始学习：李明">重新学习</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:14px;padding:15px 16px;background:#F7F9F9;border-radius:var(--r-md)">
+          <div class="avatar a-orange">三</div>
+          <div style="flex:1">
+            <div style="display:flex;align-items:center;gap:8px"><span style="font-weight:600;font-size:13.5px">快乐一家</span><span class="tag tag-orange">学习中 68%</span></div>
+            <div class="progress" style="margin-top:8px"><i style="width:68%"></i></div>
+            <div style="font-size:11.5px;color:var(--ink-3);margin-top:6px">3,842 / 5,600 条 · 预计 6 分钟</div>
+          </div>
+          <button class="btn btn-sm" data-toast="学习任务已暂停">暂停</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:14px;padding:15px 16px;background:#F7F9F9;border-radius:var(--r-md)">
+          <div class="avatar a-pink">王</div>
+          <div style="flex:1">
+            <div style="display:flex;align-items:center;gap:8px"><span style="font-weight:600;font-size:13.5px">王姐</span><span class="tag tag-green">已完成</span></div>
+            <div style="font-size:11.5px;color:var(--ink-3);margin-top:5px">已学习 742 条 · 12-07 21:10</div>
+          </div>
+          <button class="btn btn-sm" data-toast="已重新开始学习：王姐">重新学习</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:14px;padding:15px 16px;background:#F7F9F9;border-radius:var(--r-md)">
+          <div class="avatar a-purple">陈</div>
+          <div style="flex:1">
+            <div style="display:flex;align-items:center;gap:8px"><span style="font-weight:600;font-size:13.5px">陈总</span><span class="tag">待开始</span></div>
+            <div style="font-size:11.5px;color:var(--ink-3);margin-top:5px">记录较少（86 条），建议积累后学习</div>
+          </div>
+          <button class="btn btn-sm btn-primary" data-toast="已开始学习：陈总">立即学习</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">风格画像 <span class="hint">抽象的女的 · 基于 12,846 条</span></div></div>
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div>
+          <div style="font-size:11.5px;color:var(--ink-3);margin-bottom:8px">语气特征</div>
+          <div style="display:flex;flex-wrap:wrap;gap:7px">
+            <span class="tag tag-green">轻松幽默</span><span class="tag tag-green">情绪外放</span><span class="tag">爱用叠词</span><span class="tag">偶尔自嘲</span>
+          </div>
+        </div>
+        <div>
+          <div style="font-size:11.5px;color:var(--ink-3);margin-bottom:8px">高频表达</div>
+          <div style="display:flex;flex-wrap:wrap;gap:7px">
+            <span class="tag">哈哈哈</span><span class="tag">绝了</span><span class="tag">真的假的</span><span class="tag">好嘞</span><span class="tag">冲</span><span class="tag">yyds</span>
+          </div>
+        </div>
+        <div>
+          <div style="font-size:11.5px;color:var(--ink-3);margin-bottom:10px">回复习惯</div>
+          <div class="setting-row" style="padding:9px 0"><div class="info"><div class="nm" style="font-size:12.5px;font-weight:500">平均长度</div></div><div style="font-size:12.5px;color:var(--ink-2)">短句为主（8 - 20 字）</div></div>
+          <div class="setting-row" style="padding:9px 0"><div class="info"><div class="nm" style="font-size:12.5px;font-weight:500">表情包</div></div><div style="font-size:12.5px;color:var(--ink-2)">高频（约每 4 条 1 次）</div></div>
+          <div class="setting-row" style="padding:9px 0"><div class="info"><div class="nm" style="font-size:12.5px;font-weight:500">结尾习惯</div></div><div style="font-size:12.5px;color:var(--ink-2)">反问 / 语气词收尾</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- ============ 回复记录 ============ -->
+<section class="page" id="page-replies">
+  <div class="page-head">
+    <div>
+      <div class="page-title">回复记录</div>
+      <div class="page-sub">今日回复 190 条 · 采纳率 92% · 平均响应 4.2 秒</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn" data-toast="回复记录已导出">导出</button>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <div class="tabs" data-tabs>
+      <button class="tab active">全部</button>
+      <button class="tab">自动发送</button>
+      <button class="tab">人工确认</button>
+      <button class="tab">已修改后发送</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="select">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg>
+      <select><option>近 7 天</option><option>今天</option><option>近 30 天</option></select>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+    </div>
+  </div>
+
+  <div class="card" style="padding:8px 12px">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th style="width:80px">时间</th><th>对象</th><th>收到消息</th><th>助手回复</th><th>来源</th><th style="width:90px">操作</th></tr></thead>
+        <tbody>
+          <tr>
+            <td style="color:var(--ink-3)">09:43</td>
+            <td><div style="display:flex;align-items:center;gap:8px"><div class="avatar sm a-blue">周</div><span class="cell-main">李明</span></div></td>
+            <td><span class="truncate">在吗？想问下上次说的那个方案报价</span></td>
+            <td><span class="truncate">在的李哥，报价单我已经整理好了，基础版一年 3800…</span></td>
+            <td><span class="tag tag-green">人工确认</span></td>
+            <td><div class="ops"><button data-modal="reply-detail">详情</button></div></td>
+          </tr>
+          <tr>
+            <td style="color:var(--ink-3)">11:22</td>
+            <td><div style="display:flex;align-items:center;gap:8px"><div class="avatar sm a-orange">三</div><span class="cell-main">快乐一家</span></div></td>
+            <td><span class="truncate">周末有人一起去爬山吗？带上娃那种～</span></td>
+            <td><span class="truncate">算我一个！几点出发？我带两箱水哈哈</span></td>
+            <td><span class="tag tag-blue">自动发送</span></td>
+            <td><div class="ops"><button data-modal="reply-detail">详情</button></div></td>
+          </tr>
+          <tr>
+            <td style="color:var(--ink-3)">13:07</td>
+            <td><div style="display:flex;align-items:center;gap:8px"><div class="avatar sm a-pink">王</div><span class="cell-main">王姐</span></div></td>
+            <td><span class="truncate">那个售后电话是多少来着？</span></td>
+            <td><span class="truncate">售后电话 400-800-1234，工作日 9:00-18:00…</span></td>
+            <td><span class="tag tag-blue">自动发送</span></td>
+            <td><div class="ops"><button data-modal="reply-detail">详情</button></div></td>
+          </tr>
+          <tr>
+            <td style="color:var(--ink-3)">14:31</td>
+            <td><div style="display:flex;align-items:center;gap:8px"><div class="avatar sm a-purple">陈</div><span class="cell-main">陈总</span></div></td>
+            <td><span class="truncate">合同我看完了，下周找个时间签</span></td>
+            <td><span class="truncate">好的陈总！那我把合同和付款方式准备好，下周一二您哪天…</span></td>
+            <td><span class="tag tag-orange">已修改后发送</span></td>
+            <td><div class="ops"><button data-modal="reply-detail">详情</button></div></td>
+          </tr>
+          <tr>
+            <td style="color:var(--ink-3)">16:02</td>
+            <td><div style="display:flex;align-items:center;gap:8px"><div class="avatar sm a-green">抽</div><span class="cell-main">抽象的女的</span></div></td>
+            <td><span class="truncate">今天太累了，啥也不想干</span></td>
+            <td><span class="truncate">哈哈哈哈那就摆烂！明天再战，今晚早点睡～</span></td>
+            <td><span class="tag tag-blue">自动发送</span></td>
+            <td><div class="ops"><button data-modal="reply-detail">详情</button></div></td>
+          </tr>
+          <tr>
+            <td style="color:var(--ink-3)">18:44</td>
+            <td><div style="display:flex;align-items:center;gap:8px"><div class="avatar sm a-gray">张</div><span class="cell-main">老张</span></div></td>
+            <td><span class="truncate">明天上午过去安装，地址发我一下</span></td>
+            <td><span class="truncate">好的张师傅，地址是 XX 区 XX 路 18 号 3 单元 602…</span></td>
+            <td><span class="tag tag-blue">自动发送</span></td>
+            <td><div class="ops"><button data-modal="reply-detail">详情</button></div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 14px 10px">
+      <div style="font-size:12px;color:var(--ink-3)">共 190 条记录 · 每页 20 条</div>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-sm">上一页</button>
+        <button class="btn btn-sm btn-primary">1</button>
+        <button class="btn btn-sm">2</button>
+        <button class="btn btn-sm">3</button>
+        <button class="btn btn-sm">下一页</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 微信账号 ============ -->
+<section class="page" id="page-account">
+  <div class="page-head">
+    <div>
+      <div class="page-title">微信账号</div>
+      <div class="page-sub">登录状态、托管连接与账号安全</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn" data-toast="正在检测托管连接…">检测连接</button>
+      <button class="btn btn-primary" data-modal="relogin">重新登录</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;align-items:center;gap:20px">
+      <div class="avatar lg a-green">李</div>
+      <div style="flex:1">
+        <div style="display:flex;align-items:center;gap:12px">
+          <div style="font-size:22px;font-weight:700">胡子哥李鑫</div>
+          <span class="tag tag-green"><span class="dot dot-green"></span>在线</span>
+          <span class="tag tag-green">托管正常</span>
+        </div>
+        <div style="font-size:12.5px;color:var(--ink-3);margin-top:9px">微信号：wxid_lixin_huzi88 · 微信 4.1.15.13 · 已连续在线 6 小时 12 分</div>
+      </div>
+      <div style="display:flex;gap:24px;text-align:right">
+        <div><div style="font-size:11px;color:var(--ink-3)">今日消息</div><div style="font-size:22px;font-weight:700;margin-top:5px">1,043</div></div>
+        <div><div style="font-size:11px;color:var(--ink-3)">好友</div><div style="font-size:22px;font-weight:700;margin-top:5px">454</div></div>
+        <div><div style="font-size:11px;color:var(--ink-3)">群聊</div><div style="font-size:22px;font-weight:700;margin-top:5px">32</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="stat-grid" style="margin-top:18px">
+    <div class="stat-card"><div class="k">心跳延迟</div><div class="v">23<small>ms</small></div><div class="t up">连接稳定</div></div>
+    <div class="stat-card"><div class="k">今日托管时长</div><div class="v">6.2<small>小时</small></div><div class="t">08:12 开始托管</div></div>
+    <div class="stat-card"><div class="k">本周中断</div><div class="v">2<small>次</small></div><div class="t">均已自动恢复</div></div>
+    <div class="stat-card"><div class="k">最近备份</div><div class="v" style="font-size:20px;padding-top:8px">今天 15:30</div><div class="t">自动备份 · 每 6 小时</div></div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:18px;align-items:start">
+    <div class="card" style="margin:0">
+      <div class="card-head"><div class="card-title">登录与托管</div></div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">托管服务</div><div class="ds">关闭后停止收发消息与自动回复</div></div>
+        <div class="switch on"></div>
+      </div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">断线自动重连</div><div class="ds">连接中断后自动重新托管，最多重试 5 次</div></div>
+        <div class="switch on"></div>
+      </div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">开机自动登录</div><div class="ds">启动程序后自动恢复托管</div></div>
+        <div class="switch on"></div>
+      </div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">消息同步到网页端</div><div class="ds">仅保存在本机，不上传云端</div></div>
+        <div class="switch"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin:0">
+      <div class="card-head"><div class="card-title">账号安全</div></div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">新设备登录提醒</div><div class="ds">检测到新环境登录时通知你</div></div>
+        <div class="switch on"></div>
+      </div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">敏感操作二次确认</div><div class="ds">发送链接、转账相关回复前需确认</div></div>
+        <div class="switch on"></div>
+      </div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">聊天记录本地加密</div><div class="ds">使用本机密钥加密存储</div></div>
+        <div class="switch on"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="danger-zone" style="margin-top:18px">
+    <div class="card-title" style="color:var(--red)">危险操作</div>
+    <div style="font-size:12px;color:var(--ink-3);margin:8px 0 16px">以下操作会中断助手服务，请谨慎执行。</div>
+    <div style="display:flex;gap:10px">
+      <button class="btn btn-danger" data-modal="logout">退出登录</button>
+      <button class="btn btn-danger" data-toast="正在重启托管服务…">重启托管服务</button>
+      <button class="btn btn-danger" data-toast="本地缓存已清理">清理本地缓存</button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 自动授权 ============ -->
+<section class="page" id="page-auth">
+  <div class="page-head">
+    <div>
+      <div class="page-title">自动授权</div>
+      <div class="page-sub">控制谁可以让助手自动回复 · 白名单外的联系人不会被自动打扰</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn btn-primary" data-modal="add-auth">添加授权</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;align-items:center;gap:16px">
+      <div style="width:44px;height:44px;border-radius:13px;background:var(--green-bg);display:flex;align-items:center;justify-content:center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--green-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.4-3.1 8.2-8 9-4.9-.8-8-4.6-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+      </div>
+      <div style="flex:1">
+        <div style="font-size:15px;font-weight:700">自动回复总开关</div>
+        <div style="font-size:12px;color:var(--ink-3);margin-top:5px">开启后，白名单内的联系人消息由助手自动回复；其余进入待办或不回复</div>
+      </div>
+      <div class="switch on" style="transform:scale(1.15)"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div class="card-title">授权名单 <span class="hint">4 个对象</span></div>
+      <div class="tabs" data-tabs>
+        <button class="tab active">全部</button>
+        <button class="tab">自动回复</button>
+        <button class="tab">需人工确认</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>对象</th><th>类型</th><th>授权范围</th><th>回复方式</th><th style="width:90px">状态</th><th style="width:110px">操作</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-blue">周</div><div class="cell-main">李明</div></div></td>
+            <td><span class="tag">私聊</span></td>
+            <td>文本 / 图片 / 语音</td>
+            <td><span class="tag tag-orange">报价类需确认</span></td>
+            <td><div class="switch on"></div></td>
+            <td><div class="ops"><button data-modal="edit-auth">编辑</button><button data-toast="已移出授权名单">移除</button></div></td>
+          </tr>
+          <tr>
+            <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-orange">三</div><div class="cell-main">快乐一家</div></div></td>
+            <td><span class="tag">群聊</span></td>
+            <td>仅文本</td>
+            <td><span class="tag tag-green">全自动</span></td>
+            <td><div class="switch on"></div></td>
+            <td><div class="ops"><button data-modal="edit-auth">编辑</button><button data-toast="已移出授权名单">移除</button></div></td>
+          </tr>
+          <tr>
+            <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-green">抽</div><div class="cell-main">抽象的女的</div></div></td>
+            <td><span class="tag">私聊</span></td>
+            <td>文本 / 图片 / 语音</td>
+            <td><span class="tag tag-green">全自动</span></td>
+            <td><div class="switch on"></div></td>
+            <td><div class="ops"><button data-modal="edit-auth">编辑</button><button data-toast="已移出授权名单">移除</button></div></td>
+          </tr>
+          <tr>
+            <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar sm a-purple">陈</div><div class="cell-main">陈总</div></div></td>
+            <td><span class="tag">私聊</span></td>
+            <td>仅文本</td>
+            <td><span class="tag tag-orange">全部需确认</span></td>
+            <td><div class="switch"></div></td>
+            <td><div class="ops"><button data-modal="edit-auth">编辑</button><button data-toast="已移出授权名单">移除</button></div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:18px;margin-top:18px;align-items:start">
+    <div class="card" style="margin:0">
+      <div class="card-head">
+        <div class="card-title">关键词规则 <span class="hint">命中关键词时按规则处理</span></div>
+        <button class="btn btn-sm" data-modal="add-rule">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          新增
+        </button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#F7F9F9;border-radius:var(--r-md)">
+          <span class="tag tag-red">转账 / 红包 / 借钱</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink-4)" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          <span class="tag tag-orange" style="font-size:12px">转人工确认</span>
+          <div class="spacer"></div>
+          <div class="switch on"></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#F7F9F9;border-radius:var(--r-md)">
+          <span class="tag tag-blue">报价 / 多少钱 / 优惠</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink-4)" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          <span class="tag tag-green" style="font-size:12px">查知识库后回复</span>
+          <div class="spacer"></div>
+          <div class="switch on"></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#F7F9F9;border-radius:var(--r-md)">
+          <span class="tag">售后 / 保修 / 安装</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink-4)" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          <span class="tag tag-green" style="font-size:12px">查知识库后回复</span>
+          <div class="spacer"></div>
+          <div class="switch on"></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#F7F9F9;border-radius:var(--r-md)">
+          <span class="tag">手机号 / 地址 / 身份证</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink-4)" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          <span class="tag tag-red" style="font-size:12px">拒绝并提醒</span>
+          <div class="spacer"></div>
+          <div class="switch on"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin:0">
+      <div class="card-head"><div class="card-title">回复限制</div></div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">免打扰时段</div><div class="ds">该时段不自动回复，消息进入待办</div></div>
+        <div style="font-size:13px;font-weight:600">23:00 - 07:00</div>
+      </div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">每分钟回复上限</div><div class="ds">防止短时间内大量发送触发风控</div></div>
+        <div style="font-size:13px;font-weight:600">20 条</div>
+      </div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">同人回复间隔</div><div class="ds">模拟真人打字节奏，随机延迟</div></div>
+        <div style="font-size:13px;font-weight:600">3 - 15 秒</div>
+      </div>
+      <div class="setting-row">
+        <div class="info"><div class="nm">凌晨时段加严</div><div class="ds">00:00 - 06:00 一律转人工确认</div></div>
+        <div class="switch on"></div>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- ============ 运行记录 ============ -->
+<section class="page" id="page-logs">
+  <div class="page-head">
+    <div>
+      <div class="page-title">运行记录</div>
+      <div class="page-sub">本次运行 12 小时 36 分 · 启动 2 次 · 错误 3 条</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn" data-toast="日志已导出到桌面">导出日志</button>
+      <button class="btn" data-toast="已清空运行记录">清空</button>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <div class="tabs" data-tabs>
+      <button class="tab active">全部</button>
+      <button class="tab"><span class="dot dot-green" style="margin-right:6px"></span>INFO</button>
+      <button class="tab"><span class="dot dot-orange" style="margin-right:6px"></span>WARN</button>
+      <button class="tab"><span class="dot dot-red" style="margin-right:6px"></span>ERROR</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="select">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg>
+      <select><option>全部模块</option><option>消息监听</option><option>AI 回复</option><option>托管连接</option><option>识图</option></select>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+    </div>
+    <div class="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input type="text" placeholder="搜索日志内容">
+    </div>
+  </div>
+
+  <div class="card" style="padding:8px 12px">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th style="width:110px">时间</th><th style="width:80px">级别</th><th style="width:120px">模块</th><th>内容</th></tr></thead>
+        <tbody>
+          <tr><td style="color:var(--ink-3)">23:00:00</td><td><span class="tag tag-green">INFO</span></td><td style="color:var(--ink-2)">系统</td><td>进入免打扰时段（23:00 - 07:00），新消息仅记录不回复</td></tr>
+          <tr><td style="color:var(--ink-3)">21:58:12</td><td><span class="tag tag-green">INFO</span></td><td style="color:var(--ink-2)">AI 回复</td><td>人工确认已通过并发送：李明（等待 12 分钟）</td></tr>
+          <tr><td style="color:var(--ink-3)">20:44:31</td><td><span class="tag tag-green">INFO</span></td><td style="color:var(--ink-2)">托管连接</td><td>心跳正常，延迟 23ms</td></tr>
+          <tr><td style="color:var(--ink-3)">18:41:09</td><td><span class="tag tag-orange">WARN</span></td><td style="color:var(--ink-2)">消息队列</td><td>队列积压 12 条，正在加速处理</td></tr>
+          <tr><td style="color:var(--ink-3)">16:02:47</td><td><span class="tag tag-green">INFO</span></td><td style="color:var(--ink-2)">AI 回复</td><td>自动回复已发送：抽象的女的（deepseek-chat，2.1s）</td></tr>
+          <tr><td style="color:var(--ink-3)">15:30:00</td><td><span class="tag tag-green">INFO</span></td><td style="color:var(--ink-2)">备份</td><td>聊天记录已备份至 data/backup（286MB）</td></tr>
+          <tr><td style="color:var(--ink-3)">13:22:08</td><td><span class="tag tag-green">INFO</span></td><td style="color:var(--ink-2)">自动授权</td><td>跳过自动回复：非授权联系人「李阿姨」，已进入待办</td></tr>
+          <tr><td style="color:var(--ink-3)">11:03:12</td><td><span class="tag tag-red">ERROR</span></td><td style="color:var(--ink-2)">联网查询</td><td>URL 抓取失败：连接超时（https://example.com/price）</td></tr>
+          <tr><td style="color:var(--ink-3)">10:15:31</td><td><span class="tag tag-green">INFO</span></td><td style="color:var(--ink-2)">历史学习</td><td>风格档案已更新：李明（新增 128 条记录）</td></tr>
+          <tr><td style="color:var(--ink-3)">10:02:47</td><td><span class="tag tag-orange">WARN</span></td><td style="color:var(--ink-2)">识图</td><td>识图接口超时，正在重试（1/3）</td></tr>
+          <tr><td style="color:var(--ink-3)">09:41:22</td><td><span class="tag tag-green">INFO</span></td><td style="color:var(--ink-2)">AI 回复</td><td>生成回复成功：李明（deepseek-chat，1.8s，待人工确认）</td></tr>
+          <tr><td style="color:var(--ink-3)">08:12:05</td><td><span class="tag tag-green">INFO</span></td><td style="color:var(--ink-2)">托管连接</td><td>托管连接正常，微信 4.1.15.13</td></tr>
+          <tr><td style="color:var(--ink-3)">08:12:03</td><td><span class="tag tag-green">INFO</span></td><td style="color:var(--ink-2)">消息监听</td><td>消息监听已启动</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 14px 10px">
+      <div style="font-size:12px;color:var(--ink-3)">共 328 条日志 · 实时刷新</div>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-sm">上一页</button>
+        <button class="btn btn-sm btn-primary">1</button>
+        <button class="btn btn-sm">2</button>
+        <button class="btn btn-sm">3</button>
+        <button class="btn btn-sm">下一页</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 应用设置 ============ -->
+<section class="page" id="page-settings">
+  <div class="page-head">
+    <div>
+      <div class="page-title">应用设置</div>
+      <div class="page-sub">全局偏好 · AI 参数 · 数据管理</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn btn-primary" data-toast="设置已保存">保存设置</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><div class="card-title">通用</div></div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">开机自启动</div><div class="ds">随 Windows 启动并最小化到托盘</div></div>
+      <div class="switch on"></div>
+    </div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">关闭窗口时最小化到托盘</div><div class="ds">保持后台运行，不退出助手</div></div>
+      <div class="switch on"></div>
+    </div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">界面语言</div><div class="ds">重启后生效</div></div>
+      <div class="select"><select><option>简体中文</option><option>English</option></select>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><div class="card-title">消息与通知</div></div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">新消息声音提醒</div><div class="ds">收到新消息时播放提示音</div></div>
+      <div class="switch on"></div>
+    </div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">待办桌面通知</div><div class="ds">有新待办确认时弹出系统通知</div></div>
+      <div class="switch on"></div>
+    </div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">消息保留时长</div><div class="ds">超过后自动清理本地记录</div></div>
+      <div class="select"><select><option>180 天</option><option>90 天</option><option>365 天</option><option>永久保留</option></select>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><div class="card-title">AI 与模型</div></div>
+    <div class="form-grid">
+      <div class="form-item">
+        <label>聊天模型</label>
+        <div class="select" style="width:100%"><select style="flex:1"><option>deepseek-chat（DeepSeek 官方）</option><option>space-bunny-free（opencode）</option><option>本地模型（Ollama）</option></select>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
+      </div>
+      <div class="form-item">
+        <label>档案生成模型</label>
+        <div class="select" style="width:100%"><select style="flex:1"><option>deepseek-chat</option><option>与聊天模型一致</option></select>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
+      </div>
+      <div class="form-item">
+        <label>识图模型</label>
+        <div class="select" style="width:100%"><select style="flex:1"><option>deepseek-flash</option><option>gpt-4o-mini</option><option>关闭识图</option></select>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
+      </div>
+      <div class="form-item">
+        <label>回复随机度（温度）</label>
+        <div style="display:flex;align-items:center;gap:12px;height:38px">
+          <div class="progress" style="flex:1"><i style="width:62%"></i></div>
+          <span style="font-size:13px;font-weight:600;min-width:32px">0.7</span>
+        </div>
+      </div>
+    </div>
+    <div class="setting-row" style="margin-top:6px">
+      <div class="info"><div class="nm">联网查询</div><div class="ds">回复前检索网页补充实时信息（如价格、新闻）</div></div>
+      <div class="switch on"></div>
+    </div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">调用失败自动降级</div><div class="ds">主模型不可用时切换到备用模型，避免不回消息</div></div>
+      <div class="switch on"></div>
+    </div>
+    <div style="display:flex;gap:10px;margin-top:16px">
+      <button class="btn" data-toast="正在获取可用模型列表…">获取可用模型</button>
+      <button class="btn" data-toast="测试成功：deepseek-chat 响应 1.2s">测试连通性</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><div class="card-title">数据与备份</div></div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">自动备份</div><div class="ds">每 6 小时备份一次聊天记录与配置</div></div>
+      <div class="switch on"></div>
+    </div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">备份位置</div><div class="ds">E:\01-CC\030-wxBot\wechatbot-new\data\backup</div></div>
+      <button class="btn btn-sm" data-toast="请选择备份目录">更改</button>
+    </div>
+    <div style="display:flex;gap:10px;margin-top:16px">
+      <button class="btn" data-toast="已开始备份…">立即备份</button>
+      <button class="btn" data-toast="请选择要恢复的备份文件">恢复备份</button>
+      <button class="btn" data-toast="数据已导出为 Excel">导出全部数据</button>
+      <button class="btn btn-danger" data-modal="clear-data">清理缓存</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><div class="card-title">关于</div></div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">微信助手</div><div class="ds">基于 wechatbot-new · 版本 v2.2.8.6 · 微信 4.1.15.13</div></div>
+      <button class="btn btn-sm" data-toast="已是最新版本">检查更新</button>
+    </div>
+    <div class="setting-row">
+      <div class="info"><div class="nm">日志目录</div><div class="ds">logs/webui.log</div></div>
+      <button class="btn btn-sm" data-page-jump="logs">查看运行记录</button>
+    </div>
+  </div>
+</section>
+<div class="modal-mask" id="modal-mask">
+  <div class="modal">
+    <div class="modal-head">
+      <div class="modal-title" id="modal-title">标题</div>
+      <button class="icon-btn" id="modal-close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="modal-body"></div>
+    <div class="modal-foot">
+      <button class="btn" id="modal-cancel">取消</button>
+      <button class="btn btn-primary" id="modal-ok">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>
+  <span id="toast-text">操作成功</span>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ---------- 页面路由 ---------- */
+  const navItems = document.querySelectorAll('.nav-item');
+  const pages = document.querySelectorAll('.page');
+  function go(id){
+    pages.forEach(p => p.classList.toggle('active', p.id === 'page-' + id));
+    navItems.forEach(n => n.classList.toggle('active', n.dataset.page === id));
+    document.querySelector('.main').scrollTop = 0;
+    if (location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id);
+  }
+  navItems.forEach(n => n.addEventListener('click', () => go(n.dataset.page)));
+  document.querySelectorAll('[data-page-jump]').forEach(b =>
+    b.addEventListener('click', () => go(b.dataset.pageJump)));
+  window.addEventListener('hashchange', () => {
+    const id = location.hash.slice(1);
+    if (document.getElementById('page-' + id)) go(id);
+  });
+  if (location.hash && document.getElementById('page-' + location.hash.slice(1))) go(location.hash.slice(1));
+
+  /* ---------- 提示 ---------- */
+  const toastEl = document.getElementById('toast');
+  let toastTimer = null;
+  function toast(msg){
+    document.getElementById('toast-text').textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+  document.addEventListener('click', e => {
+    const t = e.target.closest('[data-toast]');
+    if (t) toast(t.dataset.toast);
+  });
+
+  /* ---------- 通用标签页 ---------- */
+  document.querySelectorAll('[data-tabs]').forEach(group => {
+    group.addEventListener('click', e => {
+      const tab = e.target.closest('.tab');
+      if (!tab) return;
+      group.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      tab.classList.add('active');
+    });
+  });
+
+  /* ---------- 开关 ---------- */
+  document.addEventListener('click', e => {
+    const sw = e.target.closest('.switch');
+    if (sw) sw.classList.toggle('on');
+  });
+
+  /* ---------- 表格搜索过滤 ---------- */
+  document.querySelectorAll('[data-filter-table]').forEach(input => {
+    input.addEventListener('input', () => {
+      const q = input.value.trim().toLowerCase();
+      document.querySelectorAll('#' + input.dataset.filterTable + ' tbody tr').forEach(tr => {
+        tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+      });
+    });
+  });
+
+  /* ---------- 弹窗 ---------- */
+  const mask = document.getElementById('modal-mask');
+  const modalTitle = document.getElementById('modal-title');
+  const modalBody = document.getElementById('modal-body');
+  const modalOk = document.getElementById('modal-ok');
+  const formRow = (label, ph, wide) =>
+    '<div class="form-item"' + (wide ? ' style="grid-column:1/3"' : '') + '><label>' + label +
+    '</label><input class="input" placeholder="' + ph + '"></div>';
+  const modalTemplates = {
+    'new-contact': ['新增联系人', '<div class="form-grid">' + formRow('备注名', '如：李哥') + formRow('微信号', 'wxid_xxx') + formRow('标签', '用逗号分隔') + formRow('所属分组', '如：重点客户') + '</div>'],
+    'edit-profile': ['编辑档案', '<div class="form-grid">' + formRow('姓名', '李明') + formRow('手机', '138****6721') + formRow('公司 / 职位', '宏图建材 · 采购') + formRow('成交意向度', '80') + formRow('备注', '价格敏感但履约准时…', true) + '</div>'],
+    'new-profile': ['新建客户档案', '<div class="form-grid">' + formRow('姓名', '客户姓名') + formRow('手机', '选填') + formRow('公司 / 职位', '选填') + formRow('来源', '如：展会 / 转介绍') + '</div>'],
+    'new-persona': ['新建人设', '<div class="form-grid">' + formRow('人设名称', '如：贴心小棉袄') + formRow('绑定联系人', '输入昵称搜索') + formRow('说话风格', '如：温柔、爱用语气词', true) + formRow('禁区话题', '用逗号分隔', true) + '</div>'],
+    'edit-persona': ['编辑人设', '<div class="form-grid">' + formRow('人设名称', '抽象的女的') + formRow('口头禅', '哈哈哈 / 绝了') + formRow('说话风格', '活泼外放 · 接地气', true) + formRow('禁区话题', '政治 / 转账 / 承诺', true) + '</div>'],
+    'new-knowledge': ['新增知识条目', '<div class="form-grid">' + formRow('知识点标题', '如：2026 报价单') + formRow('分类', '报价与政策') + formRow('关键词', '用逗号分隔', true) + '<div class="form-item" style="grid-column:1/3"><label>内容</label><textarea class="input" rows="4" placeholder="助手回复时会引用这里的内容…"></textarea></div></div>'],
+    'edit-knowledge': ['编辑知识条目', '<div class="form-grid">' + formRow('知识点标题', '2026 年度报价单') + formRow('分类', '报价与政策') + '<div class="form-item" style="grid-column:1/3"><label>内容</label><textarea class="input" rows="4">基础版 3800/年，旗舰版 6800/年，均含两次上门服务。</textarea></div></div>'],
+    'chat-profile': ['李明 · 客户档案', '<div style="display:flex;align-items:center;gap:14px;margin-bottom:18px"><div class="avatar lg a-blue">周</div><div><div style="font-size:17px;font-weight:700">李明 <span class="tag tag-green" style="margin-left:6px">重点客户</span></div><div style="font-size:12px;color:var(--ink-3);margin-top:7px">宏图建材 · 采购负责人 · 成交意向度 80%</div></div></div><div class="hint-block"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 2.5"/></svg><div>价格敏感但履约准时，谈事喜欢语音。每年 3 月集中采购，报价前先确认是否含税。</div></div>'],
+    'todo-rules': ['处理规则', '<div class="setting-row"><div class="info"><div class="nm">涉钱必确认</div><div class="ds">转账、红包、借款一律人工确认</div></div><div class="switch on"></div></div><div class="setting-row"><div class="info"><div class="nm">报价需确认</div><div class="ds">涉及具体金额的报价回复需确认</div></div><div class="switch on"></div></div><div class="setting-row"><div class="info"><div class="nm">超时自动通过</div><div class="ds">待办超过 30 分钟未处理时自动发送</div></div><div class="switch"></div></div>'],
+    'reply-detail': ['回复详情', '<div style="padding:14px 16px;background:#F7F9F9;border-radius:var(--r-md);font-size:13px;margin-bottom:12px"><div style="font-size:11px;color:var(--ink-3);margin-bottom:6px">收到消息 · 今天 09:41</div>在吗？想问下上次说的那个方案报价，大概什么价位？</div><div style="padding:14px 16px;background:var(--green-bg);border-radius:var(--r-md);font-size:13px;margin-bottom:12px"><div style="font-size:11px;color:var(--green-ink);margin-bottom:6px">助手回复 · 人工确认后发送</div>在的李哥，报价单我已经整理好了，基础版一年 3800，含两次上门服务。您看下午方便的话我发您详细版？</div><div style="font-size:12px;color:var(--ink-3)">模型 deepseek-chat · 生成耗时 1.8s · 知识库引用「2026 年度报价单」</div>'],
+    'add-auth': ['添加授权', '<div class="form-grid">' + formRow('对象名称', '输入联系人或群名') + formRow('类型', '私聊 / 群聊') + formRow('授权范围', '文本 / 图片 / 语音') + formRow('回复方式', '全自动 / 需确认') + '</div>'],
+    'edit-auth': ['编辑授权', '<div class="form-grid">' + formRow('对象名称', '李明') + formRow('回复方式', '报价类需确认') + formRow('授权范围', '文本 / 图片 / 语音', true) + '</div>'],
+    'add-rule': ['新增关键词规则', '<div class="form-grid">' + formRow('关键词', '用逗号分隔') + formRow('触发动作', '转人工确认') + '</div>'],
+    'relogin': ['重新登录', '<div class="hint-block orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l9.5 17H2.5z"/><path d="M12 10v4M12 17.2v.1"/></svg><div>重新登录会中断当前托管，期间助手无法收发消息。确认继续？</div></div>'],
+    'logout': ['退出登录', '<div class="hint-block orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l9.5 17H2.5z"/><path d="M12 10v4M12 17.2v.1"/></svg><div>退出后自动回复、消息同步将全部停止，本地记录保留。确认退出？</div></div>'],
+    'clear-data': ['清理缓存', '<div class="hint-block orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l9.5 17H2.5z"/><path d="M12 10v4M12 17.2v.1"/></svg><div>将清理图片缓存与临时文件（约 286MB），聊天记录不会被删除。</div></div>'],
+    'learn-settings': ['学习设置', '<div class="setting-row"><div class="info"><div class="nm">每日自动学习</div><div class="ds">每天 08:30 增量学习前一天的记录</div></div><div class="switch on"></div></div><div class="setting-row"><div class="info"><div class="nm">学习范围</div><div class="ds">仅学习你本人发出的消息</div></div><div class="switch on"></div></div><div class="setting-row"><div class="info"><div class="nm">自动应用新档案</div><div class="ds">生成后立即用于回复</div></div><div class="switch on"></div></div>']
+  };
+  function openModal(key){
+    const tpl = modalTemplates[key];
+    if (!tpl) return;
+    modalTitle.textContent = tpl[0];
+    modalBody.innerHTML = tpl[1];
+    mask.classList.add('show');
+  }
+  function closeModal(){ mask.classList.remove('show'); }
+  document.addEventListener('click', e => {
+    const t = e.target.closest('[data-modal]');
+    if (t) openModal(t.dataset.modal);
+  });
+  document.getElementById('modal-close').addEventListener('click', closeModal);
+  document.getElementById('modal-cancel').addEventListener('click', closeModal);
+  mask.addEventListener('click', e => { if (e.target === mask) closeModal(); });
+  modalOk.addEventListener('click', () => { closeModal(); toast('已保存'); });
+
+  /* ---------- 待办操作 ---------- */
+  let pending = 34;
+  function refreshTodo(){
+    document.getElementById('nav-todo-badge').textContent = pending;
+    const c = document.getElementById('todo-pending');
+    if (c) c.innerHTML = pending + '<small>条</small>';
+    const b = document.querySelector('#page-todo .tabs .tab b');
+    if (b) b.textContent = pending;
+  }
+  document.addEventListener('click', e => {
+    const act = e.target.closest('.todo-act');
+    if (!act) return;
+    const kind = act.dataset.act;
+    if (kind === 'edit') { openModal('edit-knowledge'); return; }
+    const card = act.closest('.todo-card');
+    if (!card) return;
+    if (kind === 'pass') toast('已通过并发送');
+    else toast('已忽略该条待办');
+    card.style.opacity = '0';
+    card.style.transform = 'translateX(12px)';
+    card.style.transition = 'all .25s';
+    setTimeout(() => card.remove(), 250);
+    if (kind === 'pass') pending = Math.max(0, pending - 1);
+    refreshTodo();
+  });
+
+  /* ---------- 消息中心 ---------- */
+  const threads = [
+    {
+      name: '李明', av: 'a-blue', ini: '周', tag: '自动回复已授权 · 托管正常',
+      suggest: '在的李哥，报价单我已经整理好了，基础版一年 3800，含两次上门服务。您看下午方便的话我发您详细版？',
+      msgs: [
+        { type: 'date', text: '今天' },
+        { type: 'in', text: '在吗？想问下上次说的那个方案报价，大概什么价位？', time: '09:41' },
+        { type: 'out', text: '在的李哥，报价单我已经整理好了，基础版一年 3800，含两次上门服务。您看下午方便的话我发您详细版？', time: '09:43' },
+        { type: 'in', voice: '8"', time: '09:45' },
+        { type: 'note', text: '对方发来一条语音，已转写：「下午行，你发我看看」' },
+        { type: 'out', text: '好嘞，下午 3 点前发您！', time: '09:46' }
+      ]
+    },
+    {
+      name: '快乐一家', av: 'a-orange', ini: '三', tag: '群聊 · 12 位成员 · 自动回复已授权',
+      suggest: '算我一个！几点出发？我带两箱水，娃的零食我也包了哈哈',
+      msgs: [
+        { type: 'date', text: '今天' },
+        { type: 'in', who: '小美', text: '周末有人一起去爬山吗？带上娃那种～', time: '11:20' },
+        { type: 'in', who: '大宝', text: '我可以！几点集合', time: '11:21' },
+        { type: 'out', text: '算我一个！几点出发？我带两箱水，娃的零食我也包了哈哈', time: '11:22' },
+        { type: 'in', who: '小美', text: '那就周六早上 8 点，山脚停车场', time: '11:25' }
+      ]
+    },
+    {
+      name: '王姐', av: 'a-pink', ini: '王', tag: '客户 · 售后',
+      suggest: '售后电话 400-800-1234，工作日 9:00-18:00，王姐您直接报订单号就行～',
+      msgs: [
+        { type: 'date', text: '昨天' },
+        { type: 'in', text: '[图片]', time: '15:02' },
+        { type: 'note', text: '对方撤回了一条消息' },
+        { type: 'in', text: '那个售后电话是多少来着？', time: '15:03' },
+        { type: 'out', text: '售后电话 400-800-1234，工作日 9:00-18:00，王姐您直接报订单号就行～', time: '15:04' }
+      ]
+    }
+  ];
+  const chatList = document.getElementById('chat-list');
+  const chatBody = document.getElementById('chat-body');
+  const lastText = t => {
+    const m = [...t.msgs].reverse().find(x => x.type === 'in' || x.type === 'out');
+    return m ? (m.voice ? '[语音]' : m.text) : '';
+  };
+  chatList.innerHTML = threads.map((t, i) =>
+    '<div class="chat-item" data-i="' + i + '" style="display:flex;gap:11px;padding:13px 12px;border-radius:11px;cursor:pointer;' +
+    (i === 0 ? 'background:#F0F6F2;' : '') + '">' +
+    '<div class="avatar ' + t.av + '">' + t.ini + '</div>' +
+    '<div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;align-items:center">' +
+    '<span style="font-size:13.5px;font-weight:600">' + t.name + '</span>' +
+    '<span style="font-size:10.5px;color:var(--ink-4)">' + (i === 0 ? '09:46' : i === 1 ? '11:25' : '昨天') + '</span></div>' +
+    '<div style="font-size:11.5px;color:var(--ink-3);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + lastText(t) + '</div></div>' +
+    (i < 2 ? '<span class="nav-badge" style="align-self:center">' + (i === 0 ? '2' : '5') + '</span>' : '') +
+    '</div>').join('');
+
+  function renderThread(i){
+    const t = threads[i];
+    document.getElementById('chat-head-name').textContent = t.name;
+    const av = document.getElementById('chat-head-av');
+    av.className = 'avatar ' + t.av;
+    av.textContent = t.ini;
+    document.getElementById('ai-suggest').textContent = t.suggest;
+    chatBody.innerHTML = t.msgs.map(m => {
+      if (m.type === 'date') return '<div style="text-align:center;margin:6px 0 18px"><span style="font-size:11px;color:var(--ink-4);background:#EEF1F2;padding:3px 12px;border-radius:20px">' + m.text + '</span></div>';
+      if (m.type === 'note') return '<div style="text-align:center;margin:10px 0"><span style="font-size:11px;color:var(--ink-4)">' + m.text + '</span></div>';
+      const isOut = m.type === 'out';
+      return '<div style="display:flex;gap:10px;margin-bottom:16px;' + (isOut ? 'flex-direction:row-reverse' : '') + '">' +
+        '<div class="avatar sm ' + (isOut ? 'a-green' : t.av) + '" style="border-radius:8px">' + (isOut ? '李' : t.ini) + '</div>' +
+        '<div style="max-width:62%">' +
+        (!isOut && m.who ? '<div style="font-size:10.5px;color:var(--ink-4);margin-bottom:5px;' + (isOut ? 'text-align:right' : '') + '">' + m.who + '</div>' : '') +
+        '<div style="padding:11px 15px;border-radius:12px;font-size:13px;line-height:1.65;' +
+        (isOut ? 'background:var(--green);color:#fff;border-top-right-radius:4px' : 'background:#fff;border:1px solid var(--line);border-top-left-radius:4px') + '">' +
+        (m.voice ? '<span style="display:flex;align-items:center;gap:8px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>' + m.voice + '</span>' : m.text) +
+        '</div><div style="font-size:10.5px;color:var(--ink-4);margin-top:5px;' + (isOut ? 'text-align:right' : '') + '">' + m.time + '</div></div></div>';
+    }).join('');
+    chatBody.scrollTop = chatBody.scrollHeight;
+  }
+  chatList.addEventListener('click', e => {
+    const item = e.target.closest('.chat-item');
+    if (!item) return;
+    chatList.querySelectorAll('.chat-item').forEach(c => c.style.background = '');
+    item.style.background = '#F0F6F2';
+    renderThread(+item.dataset.i);
+  });
+  renderThread(0);
+
+  /* ---------- 数据统计 ---------- */
+  const statsData = {
+    today: { recv: '1,043', reply: '38', online: '6.2', labels: ['00','02','04','06','08','10','12','14','16','18','20','22'], values: [5,2,1,4,82,138,162,150,118,160,111,110] },
+    week: { recv: '7,126', reply: '190', online: '42.6', labels: ['12-03','12-04','12-05','12-06','12-07','12-08','12-09'], values: [862,1204,978,1322,1056,700,1004] },
+    month: { recv: '28,410', reply: '812', online: '186', labels: ['11-10','11-13','11-16','11-19','11-22','11-25','11-28','12-01','12-04','12-07'], values: [2410,2860,3120,2740,2380,3260,2910,2580,3070,3080] }
+  };
+  function smoothPath(pts){
+    if (pts.length < 2) return '';
+    let d = 'M' + pts[0][0] + ',' + pts[0][1];
+    for (let i = 0; i < pts.length - 1; i++){
+      const cx = (pts[i][0] + pts[i + 1][0]) / 2;
+      d += ' C' + cx + ',' + pts[i][1] + ' ' + cx + ',' + pts[i + 1][1] + ' ' + pts[i + 1][0] + ',' + pts[i + 1][1];
+    }
+    return d;
+  }
+  function niceMax(v){
+    const pow = Math.pow(10, Math.floor(Math.log10(v)));
+    const n = v / pow;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * pow;
+  }
+  function renderTrend(key){
+    const d = statsData[key];
+    const W = 920, H = 300, padL = 52, padR = 16, padT = 18, padB = 34;
+    const max = niceMax(Math.max(...d.values) * 1.1);
+    const stepX = (W - padL - padR) / Math.max(1, d.values.length - 1);
+    const y = v => padT + (H - padT - padB) * (1 - v / max);
+    const pts = d.values.map((v, i) => [padL + i * stepX, y(v)]);
+    let grid = '', yl = '';
+    for (let i = 0; i <= 4; i++){
+      const v = max / 4 * i, yy = y(v);
+      grid += '<line x1="' + padL + '" y1="' + yy + '" x2="' + (W - padR) + '" y2="' + yy + '" stroke="#EEF1F2" stroke-width="1"/>';
+      yl += '<text x="' + (padL - 12) + '" y="' + (yy + 4) + '" text-anchor="end" font-size="11" fill="#B4BCC3">' + v.toLocaleString() + '</text>';
+    }
+    const xl = d.labels.map((l, i) =>
+      '<text x="' + (padL + i * stepX) + '" y="' + (H - 10) + '" text-anchor="middle" font-size="11" fill="#B4BCC3">' + l + '</text>').join('');
+    const line = smoothPath(pts);
+    const area = line + ' L' + pts[pts.length - 1][0] + ',' + (H - padB) + ' L' + pts[0][0] + ',' + (H - padB) + ' Z';
+    const dots = pts.map(p =>
+      '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="4" fill="#fff" stroke="#07C160" stroke-width="2.5"/>').join('');
+    document.getElementById('trend-chart').innerHTML =
+      '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:auto;display:block">' +
+      '<defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="#07C160" stop-opacity=".18"/><stop offset="100%" stop-color="#07C160" stop-opacity="0"/></linearGradient></defs>' +
+      grid + yl + xl +
+      '<path d="' + area + '" fill="url(#ga)"/>' +
+      '<path d="' + line + '" fill="none" stroke="#07C160" stroke-width="3" stroke-linecap="round"/>' + dots + '</svg>';
+    document.getElementById('m-recv').innerHTML = d.recv + '<small>条</small>';
+    document.getElementById('m-reply').innerHTML = d.reply + '<small>条</small>';
+    document.getElementById('m-online').innerHTML = d.online + '<small>小时</small>';
+  }
+  document.getElementById('stats-range-tabs').addEventListener('click', e => {
+    const tab = e.target.closest('.tab');
+    if (!tab) return;
+    document.querySelectorAll('#stats-range-tabs .tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    renderTrend(tab.dataset.range);
+  });
+  renderTrend('week');
+
+  /* 时段分布柱状图 */
+  (function(){
+    const hours = [{ l: '0-6', v: 12 }, { l: '6-9', v: 96 }, { l: '9-12', v: 172 }, { l: '12-14', v: 148 }, { l: '14-18', v: 186 }, { l: '18-21', v: 221 }, { l: '21-24', v: 128 }];
+    const max = 240, W = 560, H = 240, padL = 40, padB = 30, padT = 10;
+    const bw = 38;
+    const step = (W - padL - 16) / hours.length;
+    let bars = '', xl = '';
+    hours.forEach((h, i) => {
+      const bh = (H - padT - padB) * (h.v / max);
+      const x = padL + i * step + (step - bw) / 2;
+      bars += '<rect x="' + x + '" y="' + (H - padB - bh) + '" width="' + bw + '" height="' + bh + '" rx="6" fill="' + (i === 5 ? '#07C160' : '#CFE9D9') + '"/>';
+      bars += '<text x="' + (x + bw / 2) + '" y="' + (H - padB - bh - 8) + '" text-anchor="middle" font-size="10.5" fill="#8A939C">' + h.v + '</text>';
+      xl += '<text x="' + (x + bw / 2) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="#B4BCC3">' + h.l + '</text>';
+    });
+    let grid = '';
+    for (let i = 0; i <= 3; i++){
+      const v = max / 3 * i, yy = H - padB - (H - padT - padB) * (v / max);
+      grid += '<line x1="' + padL + '" y1="' + yy + '" x2="' + (W - 16) + '" y2="' + yy + '" stroke="#EEF1F2"/>';
+      grid += '<text x="' + (padL - 10) + '" y="' + (yy + 4) + '" text-anchor="end" font-size="10.5" fill="#B4BCC3">' + v + '</text>';
+    }
+    document.getElementById('hour-chart').innerHTML =
+      '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:auto;display:block">' + grid + bars + xl + '</svg>';
+  })();
+
+  /* TOP5 联系人 */
+  (function(){
+    const top = [
+      { n: '快乐一家', v: 1204, av: 'a-orange', ini: '三' },
+      { n: '李明', v: 986, av: 'a-blue', ini: '周' },
+      { n: '王姐', v: 742, av: 'a-pink', ini: '王' },
+      { n: '陈总', v: 610, av: 'a-purple', ini: '陈' },
+      { n: '抽象的女的', v: 528, av: 'a-green', ini: '抽' }
+    ];
+    const max = top[0].v;
+    document.getElementById('top-contacts').innerHTML = top.map((t, i) =>
+      '<div style="display:flex;align-items:center;gap:12px;padding:11px 0;' + (i ? 'border-top:1px solid var(--line-soft)' : '') + '">' +
+      '<div class="avatar sm ' + t.av + '">' + t.ini + '</div>' +
+      '<div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between"><span style="font-size:13px;font-weight:500">' + t.n + '</span>' +
+      '<span style="font-size:12px;color:var(--ink-3)">' + t.v.toLocaleString() + ' 条</span></div>' +
+      '<div class="progress" style="margin-top:8px"><i style="width:' + (t.v / max * 100) + '%"></i></div></div></div>').join('');
+  })();
+
+  /* 客户档案左侧列表 */
+  (function(){
+    const list = [
+      { n: '李明', s: '宏图建材 · 采购', av: 'a-blue', ini: '周', sel: true },
+      { n: '陈总', s: '鑫达物流 · 总经理', av: 'a-purple', ini: '陈' },
+      { n: '王姐', s: '老客户 · 复购 5 次', av: 'a-pink', ini: '王' },
+      { n: '李阿姨', s: '转介绍 · 待开发', av: 'a-pink', ini: '李' },
+      { n: '老张', s: '安装师傅 · 合作', av: 'a-gray', ini: '张' }
+    ];
+    const el = document.getElementById('profile-list');
+    el.innerHTML = list.map(p =>
+      '<div class="profile-item" style="display:flex;align-items:center;gap:11px;padding:12px;border-radius:11px;cursor:pointer;' +
+      (p.sel ? 'background:#F0F6F2;' : '') + '">' +
+      '<div class="avatar sm ' + p.av + '">' + p.ini + '</div>' +
+      '<div style="min-width:0"><div style="font-size:13px;font-weight:600">' + p.n + '</div>' +
+      '<div style="font-size:11px;color:var(--ink-3);margin-top:3px">' + p.s + '</div></div></div>').join('');
+    el.addEventListener('click', e => {
+      const item = e.target.closest('.profile-item');
+      if (!item) return;
+      el.querySelectorAll('.profile-item').forEach(c => c.style.background = '');
+      item.style.background = '#F0F6F2';
+    });
+  })();
+})();
+</script>
+</div>
+</main>
+</div>
+</body>
+</html>

@@ -1104,7 +1104,7 @@ def save_chat_contexts():
             except OSError:
                 pass # 忽略清理错误
 
-def get_deepseek_response(message, user_id, store_context=True, is_summary=False):
+def get_deepseek_response(message, user_id, store_context=True, is_summary=False, extra_system=""):
     """
     从 DeepSeek API 获取响应，确保正确的上下文处理，并持久化上下文。
 
@@ -1113,6 +1113,7 @@ def get_deepseek_response(message, user_id, store_context=True, is_summary=False
         user_id (str): 用户或系统组件的标识符。
         store_context (bool): 是否将此交互存储到聊天上下文中。
                               对于工具调用（如解析或总结），设置为 False。
+        extra_system (str): 额外追加的系统提示（如知识库参考资料），不写入聊天上下文。
     """
     try:
         # 每次调用都重新加载聊天上下文，以应对文件被外部修改的情况
@@ -1148,6 +1149,8 @@ def get_deepseek_response(message, user_id, store_context=True, is_summary=False
                 messages_to_send.append({"role": "system", "content": "你是一个乐于助人的助手。"})
 
             # 按需注入聊天记录背景（ENABLE_CONTEXT_FETCH；开了风格档案的用户会自动跳过）
+            if extra_system:
+                messages_to_send.append({"role": "system", "content": extra_system})
             inject_history_context(messages_to_send, user_id, message)
 
             # 2. 管理并检索聊天历史记录
@@ -1436,6 +1439,41 @@ def call_assistant_api_with_retry(messages_to_send, user_id, max_retries=2, is_s
 
     raise RuntimeError("抱歉，辅助模型现在有点忙，稍后再试吧。")
 
+_listen_add_fails = {}  # {昵称: 上次失败时间戳}，避免找不到会话时每 5 秒刷一条错误
+
+
+def sync_listen_from_config():
+    """按 config.py 里最新的 LISTEN_LIST 补加监听会话，新增联系人不用重启机器人。
+
+    只做加法：从 LISTEN_LIST 里删掉的会话要等下次重启才停止监听。
+    """
+    listen_list = get_dynamic_config('LISTEN_LIST', LISTEN_LIST) or []
+    now = time.time()
+    for entry in listen_list:
+        if not isinstance(entry, (list, tuple)) or not entry:
+            continue
+        name = str(entry[0] or '').strip()
+        if not name or name in wx.listen:
+            continue
+        if now - _listen_add_fails.get(name, 0) < 60:
+            continue
+        persona = str(entry[1] or name) if len(entry) > 1 and entry[1] else name
+        try:
+            added = wx.AddListenChat(nickname=name, callback=message_listener)
+        except Exception as e:
+            added = None
+            logger.warning(f"新增监听会话 {name} 异常: {e}")
+        if added:
+            if name not in user_names:
+                user_names.append(name)
+            prompt_mapping[name] = persona
+            _listen_add_fails.pop(name, None)
+            logger.info(f"新增监听会话：{name}（人设：{persona}）")
+        else:
+            _listen_add_fails[name] = now
+            logger.warning(f"新增监听会话 {name} 失败：微信里找不到同名会话，请核对昵称是否与微信显示名完全一致")
+
+
 def keep_alive():
     """
     定期检查监听列表，确保所有在 user_names 中的用户都被持续监听。
@@ -1447,6 +1485,12 @@ def keep_alive():
     
     while True:
         try:
+            # 先按最新配置补加监听（新增联系人不重启也生效）
+            try:
+                sync_listen_from_config()
+            except Exception as e:
+                logger.error(f"同步监听列表失败: {e}", exc_info=True)
+
             # 获取当前所有正在监听的用户昵称集合
             current_listening_users = set(wx.listen.keys())
             
@@ -1457,14 +1501,23 @@ def keep_alive():
             missing_users = expected_users_to_listen - current_listening_users
             
             if missing_users:
+                missing_users = {u for u in missing_users
+                                 if time.time() - _listen_add_fails.get(u, 0) >= 60}
+            if missing_users:
                 logger.warning(f"检测到 {len(missing_users)} 个用户从监听列表中丢失: {', '.join(missing_users)}")
                 for user in missing_users:
                     try:
                         logger.info(f"正在尝试重新添加用户 '{user}' 到监听列表...")
                         # 使用与程序启动时相同的回调函数 `message_listener` 重新添加监听
-                        wx.AddListenChat(nickname=user, callback=message_listener)
-                        logger.info(f"已成功将用户 '{user}' 重新添加回监听列表。")
+                        added = wx.AddListenChat(nickname=user, callback=message_listener)
+                        if added:
+                            _listen_add_fails.pop(user, None)
+                            logger.info(f"已成功将用户 '{user}' 重新添加回监听列表。")
+                        else:
+                            _listen_add_fails[user] = time.time()
+                            logger.warning(f"重新添加用户 '{user}' 失败：微信里找不到同名会话，1 分钟后再试")
                     except Exception as e:
+                        _listen_add_fails[user] = time.time()
                         logger.error(f"重新添加用户 '{user}' 到监听列表时失败: {e}", exc_info=True)
             else:
                 # 使用 debug 级别，因为正常情况下这条日志会频繁出现，避免刷屏
@@ -1693,8 +1746,12 @@ def message_listener(msg, chat):
     
     # 在处理完所有消息类型后检查内容是否为空
     if not original_content:
-        logger.info("消息内容为空，已忽略。")
-        return
+        if msgtype == 'image' and ENABLE_IMAGE_RECOGNITION:
+            # 图片消息本身没有文本内容，占位放行，真正识别在 handle_wxauto_message 里做
+            original_content = '[图片]'
+        else:
+            logger.info("消息内容为空，已忽略。")
+            return
         
     should_process_this_message = False
     content_for_handler = original_content 
@@ -2320,6 +2377,18 @@ def _handle_text_command_if_any(original_content: str, user_id: str,
         logger.error(f"处理文本命令失败: {e}", exc_info=True)
         return False
 
+def _assistant_record_incoming(who, msg, content):
+    """把收到的消息写进助手数据层（失败不影响主流程）。"""
+    try:
+        import assistant_bridge as _ab
+        _ab.record_incoming(who, content,
+                            msg_type=getattr(msg, 'type', 'text'),
+                            sender=getattr(msg, 'sender', '') or '',
+                            is_group=is_user_group_chat(who))
+    except Exception as _ab_err:
+        logger.debug(f"助手记录消息失败: {_ab_err}")
+
+
 def handle_wxauto_message(msg, who):
     """
     处理来自Wxauto的消息，包括可能的提醒、图片/表情、链接内容获取和常规聊天。
@@ -2341,6 +2410,7 @@ def handle_wxauto_message(msg, who):
         try:
             if _handle_text_command_if_any(original_content, username,
                                            getattr(msg, 'sender_wxid', None)):
+                _assistant_record_incoming(who, msg, original_content)
                 return
         except Exception as e:
             logger.error(f"指令解析失败: {e}")
@@ -2356,6 +2426,7 @@ def handle_wxauto_message(msg, who):
             reminder_set = try_parse_and_set_reminder(original_content, username)
             # 如果成功设置了提醒，则处理完毕，直接返回
             if reminder_set:
+                _assistant_record_incoming(who, msg, original_content)
                 logger.info(f"成功为用户 {username} 设置提醒，消息处理结束。")
                 return # 停止进一步处理此消息
 
@@ -2382,7 +2453,7 @@ def handle_wxauto_message(msg, who):
                         logger.warning(f"控件属性错误 (第{attempt + 1}次): {attr_err}")
                     except Exception as e:
                         logger.warning(f"图片下载异常 (第{attempt + 1}次): {e}")
-                    
+
                     if attempt < 2:
                         time.sleep(1.5)  # 增加等待时间到1.5秒
                 
@@ -2482,6 +2553,9 @@ def handle_wxauto_message(msg, who):
         # --- 4. 记录用户消息到记忆 (如果启用) ---
         log_user_message_to_memory(username, processed_content)
 
+        # --- 4.5 助手：记录收到的消息（失败不影响主流程）---
+        _assistant_record_incoming(who, msg, processed_content or original_content)
+
         # --- 5. 将最终处理后的消息加入队列 ---
         # 只有在 processed_content 有效时才加入队列
         if processed_content:
@@ -2556,6 +2630,15 @@ def process_user_messages(user_id):
     reply = None
     online_info = None
 
+    # --- 助手桥接：保留原始消息（联网逻辑会改写 merged_message）+ 检索知识库 ---
+    assistant_original = merged_message
+    assistant_knowledge = ""
+    try:
+        import assistant_bridge as _ab
+        assistant_knowledge = _ab.knowledge_block(username, merged_message)
+    except Exception as _ab_err:
+        logger.debug(f"助手知识检索失败: {_ab_err}")
+
     try:
         # --- 新增：联网搜索逻辑 ---
         if ENABLE_ONLINE_API:
@@ -2584,7 +2667,8 @@ def process_user_messages(user_id):
 请结合你的角色设定，以自然的方式回答用户的原始问题。请直接给出回答内容，不要提及你是联网搜索的。
 """
                     # 调用主 AI 生成最终回复，存储上下文
-                    reply = get_deepseek_response(final_prompt, user_id, store_context=True)
+                    reply = get_deepseek_response(final_prompt, user_id, store_context=True,
+                                                  extra_system=assistant_knowledge)
                     # 这里可以考虑如果在线信息是错误消息（如"在线搜索有点忙..."），是否要特殊处理
                     # 当前逻辑是：即使在线搜索返回错误信息，也会让主AI尝试基于这个错误信息来回复
 
@@ -2598,7 +2682,8 @@ def process_user_messages(user_id):
         # --- 常规回复逻辑 (如果未启用联网、检测不需要联网、或联网失败) ---
         if reply is None: # 只有在尚未通过联网逻辑生成回复时才执行
             logger.info(f"为用户 {user_id} 执行常规回复（无联网信息）。")
-            reply = get_deepseek_response(merged_message, user_id, store_context=True)
+            reply = get_deepseek_response(merged_message, user_id, store_context=True,
+                                          extra_system=assistant_knowledge)
 
         # --- 发送最终回复 ---
         if reply:
@@ -2607,10 +2692,26 @@ def process_user_messages(user_id):
                 reply = reply.split("</think>", 1)[1].strip()
 
             # 屏蔽记忆片段发送（如果包含）
-            if "## 记忆片段" not in reply:
-                send_reply(user_id, sender_name, username, merged_message, reply)
-            else:
+            if "## 记忆片段" in reply:
                 logger.info(f"回复包含记忆片段标记，已屏蔽发送给用户 {user_id}。")
+            else:
+                # --- 助手：待确认判定（挂起则进待办，由 WebUI 决定是否发送）---
+                held = False
+                if not is_auto_message:
+                    try:
+                        import assistant_bridge as _ab
+                        held, hold_tags = _ab.should_hold(username, assistant_original, reply)
+                        if held:
+                            _ab.hold_reply(username, assistant_original, reply,
+                                           sender=sender_name,
+                                           is_group=is_user_group_chat(username),
+                                           tags=hold_tags)
+                    except Exception as _ab_err:
+                        logger.warning(f"助手待确认判定失败（按原逻辑直接发送）: {_ab_err}")
+                        held = False
+
+                if not held:
+                    send_reply(user_id, sender_name, username, merged_message, reply)
         else:
             logger.error(f"未能为用户 {user_id} 生成任何回复。")
             
@@ -2690,6 +2791,7 @@ def send_reply(user_id, sender_name, username, original_merged_message, reply, i
             message_actions.insert(insert_pos, ('emoji', emoji_path))
 
         # --- 发送混合消息队列 ---
+        sent_parts = []
         for idx, (action_type, content) in enumerate(message_actions):
             if action_type == 'emoji':
                 # 表情包发送三次重试
@@ -2786,6 +2888,8 @@ def send_reply(user_id, sender_name, username, original_merged_message, reply, i
                 
                 if not success:
                     logger.error(f"文本消息发送失败，已重试3次: {content[:50]}...")
+                else:
+                    sent_parts.append(content_clean)
 
             # 处理分段延迟（仅当下一动作为文本时计算）
             if idx < len(message_actions) - 1:
@@ -2799,6 +2903,15 @@ def send_reply(user_id, sender_name, username, original_merged_message, reply, i
                 else:
                     # 表情包前后使用固定随机延迟
                     time.sleep(random.uniform(0.5, 1.5))
+
+        # --- 助手：记录真正发出去的内容（失败不影响主流程）---
+        if sent_parts:
+            try:
+                import assistant_bridge as _ab
+                _ab.record_outgoing(username, "\n".join(sent_parts), sender=sender_name,
+                                    is_group=is_user_group_chat(username))
+            except Exception as _ab_err:
+                logger.debug(f"助手记录回复失败: {_ab_err}")
 
     except Exception as e:
         logger.error(f"向 {user_id} 发送回复失败: {str(e)}", exc_info=True)
@@ -4271,6 +4384,25 @@ def save_recurring_reminders():
                 except OSError:
                     pass
 
+def assistant_reminder_ops():
+    """给助手 WebUI 提供的提醒操作接口：提醒以内存列表为准，取消必须走这里。"""
+    def _remove(match):
+        keys = ("reminder_type", "user_id", "content", "target_datetime_str", "time_str")
+        want = {k: str(match.get(k) or "") for k in keys}
+        with recurring_reminder_lock:
+            for i, r in enumerate(recurring_reminders):
+                if all(str(r.get(k) or "") == want[k] for k in keys):
+                    recurring_reminders.pop(i)
+                    break
+            else:
+                return False, "提醒不存在或已触发"
+        save_recurring_reminders()
+        logger.info(f"助手取消了提醒：{want['user_id']} / {want['content']}")
+        return True, f"已取消提醒：{want['content']}"
+
+    return {"remove": _remove}
+
+
 def recurring_reminder_checker():
     """后台线程函数，每分钟检查是否有到期的重复或长期一次性提醒。"""
     last_checked_minute_str = None # 记录上次检查的 YYYY-MM-DD HH:MM
@@ -4837,7 +4969,7 @@ def main():
                 logger.info(f"成功添加监听用户{ListenChat}")
             else:
                 logger.error(f"\033[31m添加监听用户{user_name}失败，请确保您在用户列表填写的微信昵称/备注与实际完全匹配，并且不要包含表情符号和特殊符号，注意填写的不是自己登录的微信昵称!\033[0m")
-                exit(1)
+                logger.warning(f"跳过 {user_name} 继续启动，监听守护线程会每分钟重试添加。")
         logger.info("监听用户添加完成")
 
         # 挂上防撤回（镜像 + 媒体备份，纯读库、只写自己的镜像目录，不驱动界面）
@@ -4937,6 +5069,15 @@ def main():
         # 启动心跳线程
         heartbeat_th = threading.Thread(target=heartbeat_thread_func, name="BotHeartbeatThread", daemon=True)
         heartbeat_th.start()
+
+        # 启动助手桥接线程（记录收发消息、执行 WebUI 排队指令；失败不影响机器人）
+        try:
+            import assistant_bridge as _ab
+            _ab.start(wx=wx, logger=logger,
+                      model_fn=lambda messages, uid: call_chat_api_with_retry(messages, uid, is_summary=True),
+                      reminder_ops=assistant_reminder_ops())
+        except Exception as _ab_err:
+            logger.warning(f"助手桥接启动失败（不影响机器人运行）: {_ab_err}")
 
         logger.info("\033[32mBOT已成功启动并运行中...\033[0m")
 

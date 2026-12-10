@@ -23,6 +23,7 @@ from flask import Flask, render_template, request, redirect, url_for, jsonify, s
 import re
 import ast
 import os
+import sys
 import subprocess
 import psutil
 import openai
@@ -211,6 +212,7 @@ def validate_config_types(config_path):
 
 app.secret_key = os.urandom(24).hex()  # 48位十六进制字符串
 bot_process = None
+_bot_log_files = []  # 保持机器人日志文件句柄，避免被回收后子进程写日志失败
 
 # 全局日志队列
 log_queue = Queue()
@@ -285,16 +287,27 @@ def start_bot():
         bot_exe = os.path.join(bot_dir, 'bot.exe')
         
         if os.path.exists(bot_py):
-            cmd = ['python', bot_py]
+            cmd = [sys.executable, bot_py]
         elif os.path.exists(bot_exe):
             cmd = [bot_exe]
         else:
             return {'error': 'No bot executable found'}, 404
 
         creation_flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0
+        bot_log = None
+        try:
+            log_dir = os.path.join(bot_dir, 'logs')
+            os.makedirs(log_dir, exist_ok=True)
+            bot_log = open(os.path.join(log_dir, 'bot.log'), 'a', encoding='utf-8')
+            _bot_log_files.append(bot_log)
+        except Exception as e:
+            app.logger.warning(f"无法创建机器人日志文件，改为继承控制台输出: {e}")
         bot_process = subprocess.Popen(
             cmd,
-            creationflags=creation_flags
+            creationflags=creation_flags,
+            stdout=bot_log,
+            stderr=subprocess.STDOUT if bot_log else None,
+            env={**os.environ, 'PYTHONUNBUFFERED': '1', 'PYTHONUTF8': '1'}
         )
     return {'status': 'started'}, 200
 
@@ -3725,6 +3738,13 @@ try:
     register_memory_routes(app)
 except Exception as _vl_err:
     print(f"[VL] 记忆路由注册失败（不影响主功能）: {_vl_err}")
+
+# ==== 微信助手（消息中心 / 待办 / 数据统计 / 通讯 / 知识 / 授权）====
+try:
+    from assistant_routes import register_assistant_routes
+    register_assistant_routes(app)
+except Exception as _as_err:
+    print(f"[助手] 路由注册失败（不影响主功能）: {_as_err}")
 
 
 if __name__ == '__main__':
