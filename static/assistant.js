@@ -59,8 +59,130 @@
   A.avatar = function (name, cls) {
     return '<div class="avatar ' + (cls || '') + ' ' + A.color(name) + '">' + A.esc(A.initial(name)) + '</div>';
   };
-  A.empty = function (title, desc) {
-    return '<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg>' +
+  /* ---------------- 富媒体气泡 ---------------- */
+  const TYPE_LABEL = {
+    text: '文字', image: '图片', voice: '语音', video: '视频', emoji: '动画表情',
+    location: '位置', file: '文件', link: '链接', card: '卡片', mparticle: '公众号',
+    miniprogram: '小程序', quote: '引用', merge: '聊天记录', call: '通话',
+    contact: '名片', system: '系统', recall: '撤回'
+  };
+  A.typeLabel = function (t) { return TYPE_LABEL[t] || String(t || '消息'); };
+  A.mediaUrl = function (p) {
+    return p ? '/assistant/media/' + String(p).split('/').map(encodeURIComponent).join('/') : '';
+  };
+  // 只认 http(s)：微信卡片里的 url 字段来自对方消息，不能让它拼出 javascript:
+  A.safeUrl = function (u) {
+    const s = String(u || '').trim();
+    return /^https?:\/\//i.test(s) ? s : '';
+  };
+  A.fmtBytes = function (n) {
+    const v = Number(n || 0);
+    if (!v) return '';
+    if (v < 1024) return v + ' B';
+    if (v < 1048576) return (v / 1024).toFixed(0) + ' KB';
+    if (v < 1073741824) return (v / 1048576).toFixed(1) + ' MB';
+    return (v / 1073741824).toFixed(2) + ' GB';
+  };
+  A.fmtDur = function (sec) {
+    let v = Number(sec || 0);
+    if (v > 1000) v = Math.round(v / 1000);   // 微信这里给的是毫秒
+    if (!v) return '';
+    return v < 60 ? v + '″' : Math.floor(v / 60) + "'" + A.pad(v % 60) + '"';
+  };
+  A.linkOut = function (url, inner, cls) {
+    const u = A.safeUrl(url);
+    if (!u) return '<div class="' + (cls || 'rcard') + '">' + inner + '</div>';
+    return '<a class="' + (cls || 'rcard') + '" href="' + A.esc(u) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>';
+  };
+  // 微信卡片里的外链图片经常失效，拿不到就整块藏掉，别留个空框
+  const IMG_FAIL = 'onerror="this.style.display=\'none\'"';
+  A.bubble = function (m) {
+    const t = m.msg_type || 'text';
+    const meta = m.media_meta || {};
+    const src = A.mediaUrl(m.media_path);
+    const text = A.esc(m.content || '');
+    if (t === 'image' || t === 'emoji') {
+      // 本体没下下来时退回 CDN 缩略图（表情包常常本地没有）
+      const shown = src || A.safeUrl(meta.pic);
+      if (shown) {
+        return '<img class="msg-media" src="' + A.esc(shown) + '" loading="lazy" data-full="' + A.esc(shown) + '" ' + IMG_FAIL + ' alt="图片">';
+      }
+      return '<div class="media-ph"><span class="ic">' + (t === 'emoji' ? '😀' : '🖼') + '</span>' +
+        (m.has_xml ? '<div class="ph-tip">本体未下载（原图可能已清理）</div>' : '') +
+        '<div class="ph-tx">' + A.esc(m.content || A.typeLabel(t)) + '</div></div>';
+    }
+    if (t === 'video') {
+      if (src) {
+        return '<video class="msg-media" src="' + A.esc(src) + '" controls preload="metadata"></video>' +
+          (meta.duration ? '<div class="media-cap">时长 ' + A.esc(A.fmtDur(meta.duration)) + '</div>' : '');
+      }
+      return '<div class="media-ph"><span class="ic">🎬</span><div class="ph-tx">[视频]' +
+        (meta.duration ? ' ' + A.esc(A.fmtDur(meta.duration)) : '') + '</div>' +
+        '<div class="ph-tip">本体未下载</div></div>';
+    }
+    if (t === 'voice') {
+      const dur = A.fmtDur(meta.duration);
+      return src
+        ? '<div class="voice-bubble"><audio src="' + A.esc(src) + '" controls preload="none"></audio>' +
+          '<span class="voice-dur">' + A.esc(dur) + '</span></div>'
+        : '<div class="voice-bubble"><span class="ic">🎙</span><span>' + text + '</span>' +
+          '<span class="voice-dur">' + A.esc(dur) + '</span></div>';
+    }
+    if (t === 'file') {
+      const nm = m.title || m.content || '未命名文件';
+      const inner = '<span class="fic">' +
+        A.esc((String(meta.ext || '').slice(0, 4) || 'FILE').toUpperCase()) + '</span>' +
+        '<div class="finfo"><div class="fn">' + A.esc(nm) + '</div>' +
+        '<div class="fs">' + A.esc([meta.ext, A.fmtBytes(meta.size || meta.bytes)].filter(Boolean).join(' · ') || A.typeLabel(t)) + '</div></div>';
+      return src
+        ? '<a class="rfile" href="' + A.esc(src) + '" download target="_blank" rel="noopener">' + inner + '</a>'
+        : '<div class="rfile dim">' + inner + '</div>';
+    }
+    if (t === 'location') {
+      return '<div class="loc-card"><div class="loc-name">' + A.esc(m.title || m.content || '位置') + '</div>' +
+        (meta.address ? '<div class="loc-addr">' + A.esc(meta.address) + '</div>' : '') +
+        '<div class="loc-map">📍</div></div>';
+    }
+    if (t === 'miniprogram' || t === 'mparticle' || t === 'link' || t === 'card') {
+      const tag = t === 'miniprogram' ? '小程序' : (t === 'mparticle' ? '公众号' : '链接');
+      const jump = t === 'miniprogram' ? '' : m.url;
+      const head = (meta.icon ? '<div class="rl-head"><img class="rl-ic" src="' + A.esc(meta.icon) + '" loading="lazy" ' + IMG_FAIL + ' alt="">' +
+        '<span>' + A.esc(meta.appname || m.title || tag) + '</span></div>' : '') +
+        '<div class="rl-title">' + A.esc(m.title || m.content || tag) + '</div>';
+      const cover = A.safeUrl(meta.pic);
+      return A.linkOut(jump, '<div class="rlink">' + head +
+        ((meta.digest || cover) ? '<div class="rl-main"><div class="rl-desc">' + A.esc(meta.digest || '') + '</div>' +
+          (cover ? '<img class="rl-pic" src="' + A.esc(cover) + '" loading="lazy" ' + IMG_FAIL + ' alt="">' : '') + '</div>' : '') +
+        '<div class="rl-foot"><span class="rl-tag">' + tag + '</span>' +
+        (m.url ? '<span class="rl-host">' + A.esc((A.safeUrl(m.url) || m.url).replace(/^https?:\/\//, '').split('/')[0]) + '</span>' : '') +
+        '</div></div>');
+    }
+    if (t === 'quote') {
+      return (text ? '<div class="q-text">' + text + '</div>' : '') +
+        (meta.quote_content ? '<div class="q-ref"><div class="q-from">' + A.esc(meta.quote_from || '') + '</div>' +
+          '<div class="q-body">' + A.esc(meta.quote_content) + '</div></div>' : '');
+    }
+    if (t === 'merge') {
+      const n = (meta.records || []).length;
+      return '<div class="merge-card"><div class="mc-title">' + A.esc(m.title || m.content || '聊天记录') + '</div>' +
+        '<div class="mc-sub">' + (n ? n + ' 条会话记录 · 点击查看' : '合并转发的聊天记录') + '</div>' +
+        (n ? '<div class="mc-list">' + meta.records.slice(0, 3).map(function (r) {
+          return '<div class="mc-row"><b>' + A.esc(r.sender || '') + '</b>' + A.esc(r.content || '') + '</div>';
+        }).join('') + '</div>' : '') + '</div>';
+    }
+    if (t === 'call') {
+      return '<div class="call-line"><span class="ic">📞</span>' + A.esc(m.title || m.content || '音视频通话') + '</div>';
+    }
+    if (t === 'contact') {
+      const av = meta.avatar ? '<img class="ct-av" src="' + A.esc(meta.avatar) + '" loading="lazy" alt="">' : '<span class="fic">👤</span>';
+      return '<div class="rfile">' + av + '<div class="finfo">' +
+        '<div class="fn">' + A.esc(m.title || m.content || '联系人名片') + '</div>' +
+        '<div class="fs">个人名片</div></div></div>';
+    }
+    if (!text) return '<span class="muted">[</span>' + A.esc(A.typeLabel(t)) + '<span class="muted">]</span>';
+    return '<div class="rich-text">' + text.replace(/\n/g, '<br>') + '</div>';
+  };
+  A.empty = function (title, desc) {    return '<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg>' +
       '<div class="t">' + A.esc(title) + '</div>' +
       (desc ? '<div class="d">' + A.esc(desc) + '</div>' : '') + '</div>';
   };
@@ -143,8 +265,8 @@
       document.getElementById('side-avatar').textContent = A.initial(name || '微');
       const st = document.getElementById('side-status');
       st.innerHTML = d.bot && d.bot.alive
-        ? '<span class="dot dot-green"></span>在线 · 托管正常'
-        : '<span class="dot dot-gray"></span>机器人未运行';
+        ? '<span class="dot dot-green"></span><span class="tx">在线 · 托管正常</span>'
+        : '<span class="dot dot-gray"></span><span class="tx">机器人未运行</span>';
       const tb = document.getElementById('nav-todo-badge');
       tb.textContent = d.todo_pending || 0;
       tb.style.display = d.todo_pending ? '' : 'none';
@@ -412,6 +534,7 @@
     renderThread(msgs, stick) {
       const box = document.getElementById('chat-body');
       if (!msgs.length) { box.innerHTML = A.empty('这个会话还没有消息'); return; }
+      this.msgs = msgs;
       let html = '', lastDay = '';
       msgs.forEach(function (m) {
         const day = A.fmtDay(m.ts);
@@ -420,14 +543,21 @@
           html += '<div class="msg-day"><span>' + A.esc(day) + '</span></div>';
         }
         const out = m.direction === 'out';
-        const body = m.msg_type && m.msg_type !== 'text'
-          ? '<span class="tag" style="margin-right:6px">' + A.esc(m.msg_type) + '</span>' + A.esc(m.content)
-          : A.esc(m.content);
+        const type = m.msg_type || 'text';
+        if (type === 'system' || type === 'recall') {
+          html += '<div class="msg-note">' + A.esc(m.content || A.typeLabel(type)) +
+            (Number(m.recalled) ? '（对方已撤回）' : '') + '</div>';
+          return;
+        }
         html += '<div class="msg-row' + (out ? ' out' : '') + '">' +
           A.avatar(out ? '我' : m.sender || m.chat_name, 'sm') +
           '<div style="max-width:62%">' +
           (!out && m.sender ? '<div class="who">' + A.esc(m.sender) + '</div>' : '') +
-          '<div class="bubble ' + (out ? 'out' : 'in') + '">' + body + '</div>' +
+          '<div class="bubble ' + (out ? 'out' : 'in') +
+          (type === 'text' ? '' : ' rich') + (Number(m.recalled) ? ' recalled' : '') + '" data-mid="' + A.esc(m.id) + '">' +
+          (Number(m.recalled) && !out ? '<span class="tag tag-red" style="margin-bottom:6px">对方已撤回</span>' : '') +
+          A.bubble(m) +
+          '</div>' +
           '<div class="time">' + A.fmtClock(m.ts) + '</div></div></div>';
       });
       box.innerHTML = html;
@@ -471,6 +601,32 @@
     },
     init() {
       const self = this;
+      document.getElementById('chat-body').addEventListener('click', function (e) {
+        const img = e.target.closest('img.msg-media');
+        if (img) {
+          A.modal({
+            title: '图片', wide: true,
+            body: '<div class="lightbox"><img src="' + A.esc(img.getAttribute('data-full') || img.src) + '" alt=""></div>',
+            buttons: [{ text: '关闭', onClick: A.closeModal }]
+          });
+          return;
+        }
+        const mc = e.target.closest('.merge-card');
+        if (!mc) return;
+        const bubble = mc.closest('.bubble');
+        const m = (self.msgs || []).find(function (x) { return String(x.id) === (bubble ? bubble.dataset.mid : ''); });
+        const recs = (m && m.media_meta && m.media_meta.records) || [];
+        A.modal({
+          title: (m && m.title) || '合并的聊天记录', wide: true,
+          body: recs.length
+            ? '<div class="merge-list">' + recs.map(function (r) {
+              return '<div class="merge-item"><div class="ms">' + A.esc(r.sender || '') + '</div>' +
+                '<div class="mc">' + A.esc(r.content || '') + '</div></div>';
+            }).join('') + '</div>'
+            : '<div class="modal-body">这份聊天记录没有解析出条目，可能本体还没下载。</div>',
+          buttons: [{ text: '关闭', onClick: A.closeModal }]
+        });
+      });
       document.getElementById('chat-list').addEventListener('click', function (e) {
         const item = e.target.closest('.chat-item');
         if (item) self.loadThread(item.dataset.chat).catch(function (err) { A.toast(err.message, true); });
@@ -564,14 +720,18 @@
       const box = document.getElementById('reminder-list');
       if (!box) return;
       let rows = [];
+      let meta = {};
       try {
         const d = await A.api('/assistant/api/reminders');
         rows = d.reminders || [];
+        meta = d;
       } catch (e) {
         box.innerHTML = A.empty('读取提醒失败', '请稍后刷新页面重试');
         return;
       }
       this.reminders = rows;
+      const voice = document.getElementById('reminder-voice');
+      if (voice && meta.voice_call !== undefined) voice.classList.toggle('on', !!meta.voice_call);
       document.getElementById('reminder-sub').textContent = rows.length
         ? '共 ' + rows.length + ' 条 · 到点后由机器人在微信里提醒你'
         : '在微信里让机器人「提醒我…」设置的提醒会出现在这里';
@@ -589,6 +749,62 @@
           '<div style="font-size:12px;color:var(--ink-3);margin-top:3px">' + A.esc(r.user_id) + ' · ' + A.esc(when) + '</div></div>' +
           '<button class="btn btn-sm" data-reminder-cancel="' + i + '">取消提醒</button></div>';
       }).join('');
+    },
+    newReminder() {
+      const self = this;
+      A.api('/assistant/api/personas').then(function (d) {
+        const names = (d.listen || []).map(function (x) { return x.chat_name; });
+        const now = new Date(Date.now() + 3600000);
+        const pad = A.pad;
+        const defaultAt = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) +
+          'T' + pad(now.getHours()) + ':' + pad(now.getMinutes());
+        A.modal({
+          title: '新建提醒', narrow: true,
+          body: '<div class="form-item"><label>类型</label>' +
+            '<div class="seg" id="rm-type"><button class="on" data-t="one-off">一次性</button>' +
+            '<button data-t="recurring">每日重复</button></div></div>' +
+            '<div class="form-item" id="rm-at"><label>什么时候</label>' +
+            '<input class="input" type="datetime-local" id="rm-dt" value="' + defaultAt + '"></div>' +
+            '<div class="form-item" id="rm-every" style="display:none"><label>每天几点</label>' +
+            '<input class="input" type="time" id="rm-tm" value="08:00"></div>' +
+            '<div class="form-item"><label>提醒谁</label>' +
+            '<select class="input" id="rm-user">' + (names.length
+              ? names.map(function (n) { return '<option>' + A.esc(n) + '</option>'; }).join('')
+              : '<option value="">监听名单是空的</option>') + '</select></div>' +
+            '<div class="form-item"><label>提醒内容</label>' +
+            '<input class="input" id="rm-text" placeholder="例如：抢火车票"></div>' +
+            '<div class="form-item"><div class="tip">到点后由机器人在微信里发提醒；群聊不支持语音通话提醒。</div></div>',
+          buttons: [
+            { text: '取消', onClick: A.closeModal },
+            { text: '创建', cls: 'btn-primary', onClick: async function () {
+                const type = document.querySelector('#rm-type .on').dataset.t;
+                const body = {
+                  reminder_type: type,
+                  user_id: document.getElementById('rm-user').value,
+                  content: document.getElementById('rm-text').value.trim(),
+                };
+                if (type === 'recurring') body.time_str = document.getElementById('rm-tm').value;
+                else body.target_datetime_str = document.getElementById('rm-dt').value.replace('T', ' ');
+                try {
+                  await A.api('/assistant/api/reminders', { method: 'POST', body: body });
+                  A.toast('已提交，机器人写入后生效');
+                  A.closeModal();
+                  setTimeout(function () { self.loadReminders(); }, 1500);
+                  setTimeout(function () { self.loadReminders(); }, 4000);
+                } catch (err) { A.toast(err.message, true); }
+              } },
+          ],
+        });
+        document.getElementById('rm-type').addEventListener('click', function (e) {
+          const b = e.target.closest('[data-t]');
+          if (!b) return;
+          this.querySelectorAll('button').forEach(function (x) { x.classList.remove('on'); });
+          b.classList.add('on');
+          const daily = b.dataset.t === 'recurring';
+          document.getElementById('rm-at').style.display = daily ? 'none' : '';
+          document.getElementById('rm-every').style.display = daily ? '' : 'none';
+        });
+      }).catch(function (err) { A.toast(err.message, true); });
     },
     render() {
       const box = document.getElementById('todo-list');
@@ -695,10 +911,22 @@
             .then(function () {
               A.toast('已提交，机器人执行后生效');
               setTimeout(function () { self.loadReminders(); }, 1200);
+              setTimeout(function () { self.loadReminders(); }, 4200);
             })
             .catch(function (err) { A.toast(err.message, true); });
         });
       });
+      document.getElementById('reminder-voice').addEventListener('click', function () {
+        const sw = this;
+        const next = !sw.classList.contains('on');
+        sw.classList.toggle('on');
+        A.api('/assistant/api/reminders/voice', { method: 'POST', body: { enabled: next } })
+          .then(function () {
+            A.toast(next ? '到点改用语音通话提醒（重启机器人生效）' : '改用普通消息提醒（重启机器人生效）');
+          })
+          .catch(function (err) { sw.classList.toggle('on'); A.toast(err.message, true); });
+      });
+      document.getElementById('reminder-new').addEventListener('click', function () { self.newReminder(); });
       document.getElementById('todo-batch').addEventListener('click', function () {
         const n = (self.data && self.data.counts && self.data.counts.pending) || 0;
         if (!n) { A.toast('没有待处理的条目'); return; }
@@ -721,14 +949,16 @@
       const d = await A.api('/assistant/api/contacts?' + q.toString());
       this.rows = d.contacts || [];
       document.getElementById('contacts-sub').textContent =
-        '共 ' + d.total + ' 个会话 · 私聊 ' + d.private + ' · 群聊 ' + d.group;
+        '共 ' + d.total + ' 个会话 · 私聊 ' + d.private + ' · 群聊 ' + d.group + ' · 名单内都在监听，下拉只决定怎么回';
       this.render();
     },
     render() {
       const tb = document.getElementById('contacts-tbody');
-      if (!this.rows.length) { tb.innerHTML = '<tr><td colspan="8">' + A.empty('没有联系人', '点右上角「同步微信会话」可以把微信里的会话拉进来') + '</td></tr>'; return; }
+      if (!this.rows.length) { tb.innerHTML = '<tr><td colspan="9">' + A.empty('没有联系人', '点右上角「同步微信会话」可以把微信里的会话拉进来') + '</td></tr>'; return; }
       tb.innerHTML = this.rows.map(function (c) {
         const level = Number(c.auto_reply == null ? 1 : c.auto_reply);
+        const noAt = Number(c.reply_without_at || 0) === 1;
+        const isGroup = c.chat_type === 'group';
         const tags = (c.tags || []).map(function (t) { return '<span class="tag">' + A.esc(t) + '</span>'; }).join(' ');
         return '<tr>' +
           '<td><div style="display:flex;align-items:center;gap:10px">' + A.avatar(c.chat_name, 'sm') +
@@ -743,6 +973,10 @@
           '<option value="1"' + (level === 1 ? ' selected' : '') + '>自动回复</option>' +
           '<option value="2"' + (level === 2 ? ' selected' : '') + '>需确认</option>' +
           '<option value="0"' + (level === 0 ? ' selected' : '') + '>不回复</option></select></td>' +
+          '<td>' + (isGroup
+            ? '<div class="switch' + (noAt ? ' on' : '') + '" data-noat="' + A.esc(c.chat_name) + '" title="' +
+              (noAt ? '不@也回复' : '需要@机器人 或命中关键词才回复') + '"></div>'
+            : '<span class="muted">—</span>') + '</td>' +
           '<td><div class="ops"><button data-act="profile" data-chat="' + A.esc(c.chat_name) + '">档案</button>' +
           '<button data-act="messages" data-chat="' + A.esc(c.chat_name) + '">消息</button>' +
           '<button data-act="edit" data-chat="' + A.esc(c.chat_name) + '">编辑</button>' +
@@ -767,6 +1001,11 @@
           '<option value="1"' + (Number(cur.auto_reply) === 1 ? ' selected' : '') + '>自动回复</option>' +
           '<option value="2"' + (Number(cur.auto_reply) === 2 ? ' selected' : '') + '>每条都需确认</option>' +
           '<option value="0"' + (Number(cur.auto_reply) === 0 ? ' selected' : '') + '>不自动回复</option></select></div>' +
+          '<div class="form-item full" id="c-noat-item"><label>群聊触发方式</label>' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:16px">' +
+          '<div><div class="small">不 @ 也自动回复</div>' +
+          '<div class="small muted">关掉后，这个群里只有 @机器人 或命中关键词才会回复</div></div>' +
+          '<div class="switch' + (Number(cur.reply_without_at || 0) === 1 ? ' on' : '') + '" id="c-noat"></div></div></div>' +
           '</div>',
         buttons: [
           { text: '取消', onClick: A.closeModal },
@@ -783,7 +1022,8 @@
                     wxid: document.getElementById('c-wxid').value.trim(),
                     remark: document.getElementById('c-remark').value.trim(),
                     tags: document.getElementById('c-tags').value,
-                    auto_reply: Number(document.getElementById('c-auth').value)
+                    auto_reply: Number(document.getElementById('c-auth').value),
+                    reply_without_at: document.getElementById('c-noat').classList.contains('on') ? 1 : 0
                   }
                 });
                 A.closeModal();
@@ -794,6 +1034,13 @@
           }
         ]
       });
+      const typeEl = document.getElementById('c-type');
+      const noAtItem = document.getElementById('c-noat-item');
+      const noAtSw = document.getElementById('c-noat');
+      const syncNoAt = function () { noAtItem.style.display = typeEl.value === 'group' ? '' : 'none'; };
+      noAtSw.addEventListener('click', function () { noAtSw.classList.toggle('on'); });
+      typeEl.addEventListener('change', syncNoAt);
+      syncNoAt();
     },
     init() {
       const self = this;
@@ -830,6 +1077,22 @@
           });
           A.toast('授权状态已更新' + A.listened(r));
         } catch (err) { A.toast(err.message, true); self.load(); }
+      });
+      document.getElementById('contacts-tbody').addEventListener('click', async function (e) {
+        const sw = e.target.closest('[data-noat]');
+        if (!sw) return;
+        const next = !sw.classList.contains('on');
+        sw.classList.toggle('on', next);
+        sw.title = next ? '不@也回复' : '需要@机器人 或命中关键词才回复';
+        try {
+          await A.api('/assistant/api/contacts', {
+            method: 'POST', body: { chat_name: sw.dataset.noat, reply_without_at: next ? 1 : 0 }
+          });
+          A.toast(next ? '「' + sw.dataset.noat + '」不 @ 也会自动回复' : '「' + sw.dataset.noat + '」改成需要 @ 或关键词才回复');
+        } catch (err) {
+          A.toast(err.message, true);
+          sw.classList.toggle('on', !next);
+        }
       });
       document.getElementById('contacts-tbody').addEventListener('click', async function (e) {
         const btn = e.target.closest('[data-act]');
@@ -980,6 +1243,177 @@
     },
     init() {}
   };
+
+  A.botAct = async function (action, label) {
+    try {
+      await A.api('/assistant/api/bot/' + action, { method: 'POST' });
+      A.toast(label + '成功');
+      setTimeout(function () { A.refreshOverview(); }, 1200);
+    } catch (err) { A.toast(err.message, true); }
+  };
+
+  /* ---------------- 通用配置页（写 config.py） ---------------- */
+  A.configPage = function (page, mount, hooks) {
+    hooks = hooks || {};
+    const esc = A.esc;
+    return {
+      groups: [], fields: [], original: {}, values: {},
+      fieldMap() {
+        const m = {};
+        this.fields.forEach(function (f) { m[f.key] = f; });
+        return m;
+      },
+      dirtyKeys() {
+        const self = this;
+        return this.fields.filter(function (f) {
+          return !self.same(f, self.values[f.key], self.original[f.key]);
+        }).map(function (f) { return f.key; });
+      },
+      same(f, a, b) {
+        if (f.type === 'bool') return Boolean(a) === Boolean(b);
+        if (f.type === 'list') return normList(a) === normList(b);
+        if (f.type === 'int' || f.type === 'float') {
+          if (String(a).trim() === '' && b == null) return true;
+          return Number(a) === Number(b);
+        }
+        if (f.type === 'time') return normTime(f, a) === normTime(f, b);
+        return String(a == null ? '' : a).trim() === String(b == null ? '' : b).trim();
+      },
+      async load() {
+        const d = await A.api('/assistant/api/config/' + page);
+        this.groups = d.groups || [];
+        this.fields = [];
+        const self = this;
+        this.groups.forEach(function (g) { g.fields.forEach(function (f) { self.fields.push(f); }); });
+        this.original = {};
+        this.values = {};
+        this.fields.forEach(function (f) {
+          self.original[f.key] = f.value;
+          self.values[f.key] = f.type === 'list' ? normList(f.value) : normTime(f, f.value);
+        });
+        this.render();
+        if (hooks.afterLoad) await hooks.afterLoad(d, this);
+      },
+      controlHtml(f) {
+        const v = this.values[f.key];
+        const key = ' data-key="' + esc(f.key) + '"';
+        if (f.type === 'bool') {
+          return '<div class="switch' + (v ? ' on' : '') + '"' + key + '></div>';
+        }
+        if (f.type === 'textarea') {
+          return '<textarea class="input cfg-wide" rows="3"' + key + ' placeholder="' +
+            esc(f.placeholder || '') + '">' + esc(v == null ? '' : v) + '</textarea>';
+        }
+        if (f.type === 'secret') {
+          return '<input class="input cfg-wide" type="password" autocomplete="new-password"' + key +
+            ' value="' + esc(v == null ? '' : v) + '" placeholder="保持原样则不修改">';
+        }
+        if (f.type === 'choice') {
+          return '<select class="input"' + key + '>' + (f.options || []).map(function (o) {
+            return '<option value="' + esc(o) + '"' + (String(o) === String(v) ? ' selected' : '') +
+              '>' + esc(o) + '</option>';
+          }).join('') + '</select>';
+        }
+        if (f.type === 'int' || f.type === 'float') {
+          return '<input class="input cfg-num" type="number" step="' + (f.type === 'float' ? '0.1' : '1') +
+            '"' + (f.min != null ? ' min="' + f.min + '"' : '') + (f.max != null ? ' max="' + f.max + '"' : '') +
+            key + ' value="' + esc(v == null ? '' : v) + '">';
+        }
+        if (f.type === 'time') {
+          return '<input class="input cfg-time" type="time"' + key + ' value="' + esc(v == null ? '' : v) + '">';
+        }
+        return '<input class="input cfg-wide" type="text"' + key + ' value="' +
+          esc(v == null ? '' : v) + '" placeholder="' + esc(f.placeholder || '') + '">';
+      },
+      rowHtml(f) {
+        const desc = f.hint ? esc(f.hint) : '<span class="cfg-key">' + esc(f.key) + '</span>';
+        return '<div class="setting-row"><div class="info"><div class="nm">' + esc(f.label) + '</div>' +
+          '<div class="ds">' + desc + '</div></div>' + this.controlHtml(f) + '</div>';
+      },
+      render() {
+        const self = this;
+        document.getElementById(mount + '-groups').innerHTML = this.groups.map(function (g) {
+          return '<div class="card"><div class="card-head"><div class="card-title">' + esc(g.title) + '</div>' +
+            (g.hint ? '<div class="card-sub">' + esc(g.hint) + '</div>' : '') + '</div>' +
+            g.fields.map(function (f) { return self.rowHtml(f); }).join('') + '</div>';
+        }).join('');
+        this.renderNote();
+      },
+      renderNote() {
+        const dirty = this.dirtyKeys();
+        const box = document.getElementById(mount + '-note');
+        const save = document.getElementById(mount + '-save');
+        save.disabled = !dirty.length;
+        save.textContent = dirty.length ? '保存 ' + dirty.length + ' 项' : '保存';
+        if (!dirty.length) { box.innerHTML = ''; return; }
+        const names = dirty.map(function (k) { return '<b>' + esc(k) + '</b>'; }).join('、');
+        box.innerHTML = '<div class="hint-block orange" style="margin-bottom:16px">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 8v5"/><path d="M12 16.5v.5"/><circle cx="12" cy="12" r="9"/></svg>' +
+          '<div>已改动 ' + names + '，还没保存。写在 config.py 里的配置' +
+          '<b>保存后要重启机器人</b>才会生效。</div></div>';
+      },
+      async save() {
+        const self = this;
+        const dirty = this.dirtyKeys();
+        if (!dirty.length) { A.toast('没有改动需要保存'); return; }
+        const changed = {};
+        dirty.forEach(function (k) {
+          const f = self.fieldMap()[k];
+          changed[k] = f.type === 'list' ? normList(self.values[k]) : self.values[k];
+          if (f.type === 'time') changed[k] = String(changed[k]).replace(/^0(\d):/, '$1:');
+        });
+        const d = await A.api('/assistant/api/config/' + page, { method: 'POST', body: { values: changed } });
+        A.toast(d.need_webui_restart
+          ? '已写入 ' + d.updated.length + ' 项，重启 WebUI 后生效'
+          : '已写入 ' + d.updated.length + ' 项，重启机器人才生效');
+        await this.load();
+        if (hooks.afterLoad) await hooks.afterLoad(await A.api('/assistant/api/config/' + page), this);
+      },
+      init() {
+        const self = this;
+        const box = document.getElementById(mount + '-groups');
+        box.addEventListener('click', function (e) {
+          const sw = e.target.closest('.switch');
+          if (!sw) return;
+          sw.classList.toggle('on');
+          self.values[sw.dataset.key] = sw.classList.contains('on');
+          self.renderNote();
+        });
+        box.addEventListener('input', function (e) {
+          const el = e.target.closest('[data-key]');
+          if (!el || el.classList.contains('switch')) return;
+          const f = self.fieldMap()[el.dataset.key];
+          self.values[el.dataset.key] = f && f.type === 'time' ? normTime(f, el.value) : el.value;
+          self.renderNote();
+        });
+        box.addEventListener('change', function (e) {
+          const el = e.target.closest('select[data-key]');
+          if (!el) return;
+          self.values[el.dataset.key] = el.value;
+          self.renderNote();
+        });
+        document.getElementById(mount + '-save').addEventListener('click', function () {
+          self.save().catch(function (err) { A.toast(err.message, true); });
+        });
+        document.getElementById(mount + '-reload').addEventListener('click', function () {
+          self.load().then(function () { A.toast('已重新读取 config.py'); })
+            .catch(function (err) { A.toast(err.message, true); });
+        });
+        const rb = document.getElementById(mount + '-restart');
+        if (rb) rb.addEventListener('click', function () { A.botAct('restart', '重启'); });
+        if (hooks.init) hooks.init(this);
+      },
+    };
+  };
+  function normTime(f, v) {
+    if (f.type !== 'time') return v;
+    const m = String(v == null ? '' : v).trim().match(/^(\d{1,2}):(\d{2})$/);
+    return m ? (m[1].length < 2 ? '0' + m[1] : m[1]) + ':' + m[2] : String(v == null ? '' : v).trim();
+  }
+  function normList(v) {
+    const arr = Array.isArray(v) ? v : String(v == null ? '' : v).replace(/，/g, ',').split(/[,，\s]+/);
+    return arr.map(function (x) { return String(x).trim(); }).filter(Boolean).join(',');
+  }
 
   /* ---------------- 启动 ---------------- */
   function boot() {

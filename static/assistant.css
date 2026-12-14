@@ -59,11 +59,16 @@ svg{display:block}
 /* 侧栏底部账号 */
 .side-account{
   margin:14px 12px 0;padding:12px;border:1px solid var(--line);border-radius:var(--r-md);
-  display:flex;align-items:center;gap:10px;background:#fff;
+  background:#fff;
 }
+.side-account-main{display:flex;align-items:center;gap:10px;min-width:0}
 .side-account .meta{flex:1;min-width:0}
 .side-account .nm{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.side-account .st{font-size:11px;color:var(--green-ink);display:flex;align-items:center;gap:5px;margin-top:2px}
+.side-account .st{
+  font-size:11px;color:var(--green-ink);display:flex;align-items:center;gap:5px;margin-top:2px;
+  min-width:0;
+}
+.side-account .st .tx{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 
 /* ===== 通用组件 ===== */
 .avatar{

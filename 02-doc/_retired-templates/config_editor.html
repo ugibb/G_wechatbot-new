@@ -3920,6 +3920,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                 <li><a href="#" data-target="section-scheduled-restart">定时重启Bot配置</a></li>
                 <li><a href="#" data-target="section-fun-lab">趣味实验室</a></li>
                 <li><a href="#" data-target="section-web-editor">网页编辑器配置</a></li>
+                <li><a href="/plugins">🧩 插件管理</a></li>
                 <li><a href="#" data-target="section-logs">程序运行日志</a></li>
             </ul>
         </nav>
@@ -3928,51 +3929,44 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
         <div class="content-area">
             <form method="post" id="configForm">
                 <div id="section-user-list" class="content-panel">
-                    <h2>用户列表</h2>
+                    <h2>用户列表（已迁移）</h2>
                     <div class="form-group">
-                        <label>微信昵称/备注与对应Prompt配置:</label>
-                        <div id="listen-list">
+                        <small>
+                            微信昵称与对应人设（Prompt 文件）现在由 <b>微信助手 → 通讯管理 / 人设管理</b> 统一维护，
+                            本页只读展示，保存本页不会影响监听名单。<br>
+                            <a href="/assistant" target="_blank">打开微信助手</a>
+                        </small>
+                        <div id="listen-list" style="margin-top:12px;">
                             {% set HISTORY_STYLE_USERS = config.HISTORY_STYLE_USERS or [] %}
-                            {% for item in config.LISTEN_LIST %}
-                            <div class="entry">
-                                <input type="text" name="nickname" value="{{ item[0] }}" placeholder="微信昵称" required>
-                                <select name="prompt_file" required>
-                                    <option value="">-- 选择Prompt文件 --</option>
-                                    {% for file in prompt_files %}
-                                    <option value="{{ file }}" {% if item[1] == file %}selected{% endif %}>{{ file }}</option>
-                                    {% endfor %}
-                                </select>
-                                <label class="history-mode-label" title="勾选后用该用户的聊天记录生成「模仿我」的风格档案，并替代他的 Prompt 文件">
-                                    <input type="checkbox" class="history-mode" {% if item[0] in HISTORY_STYLE_USERS %}checked{% endif %}>
-                                    <span>读聊天记录</span>
-                                </label>
-                                <input type="hidden" name="history_mode_user" value="{{ item[0] if item[0] in HISTORY_STYLE_USERS else '' }}">
-                                <button type="button" class="gen-profile-btn" onclick="generateProfile(this)">读取聊天记录</button>
-                                <button type="button" onclick="removeEntry(this)">删除</button>
-                            </div>
-                            {% endfor %}
+                            <table style="width:100%; max-width:640px; border-collapse:collapse; font-size:14px;">
+                                <tr><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #ddd;">微信昵称</th><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #ddd;">人设</th><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #ddd;">读聊天记录</th></tr>
+                                {% for item in config.LISTEN_LIST %}
+                                <tr>
+                                    <td style="padding:6px 8px;border-bottom:1px solid #eee;">{{ item[0] }}</td>
+                                    <td style="padding:6px 8px;border-bottom:1px solid #eee;">{{ item[1] }}</td>
+                                    <td style="padding:6px 8px;border-bottom:1px solid #eee;">{% if item[0] in HISTORY_STYLE_USERS %}已启用{% else %}—{% endif %}</td>
+                                </tr>
+                                {% endfor %}
+                            </table>
                         </div>
-                        <button type="button" onclick="addEntry()" style="margin-top:10px;">添加用户</button>
                     </div>
 
                     <div class="form-group">
                         <h3>读聊天记录（模仿我的说话风格）</h3>
                         <small>
                             勾选某一行后点「读取聊天记录」：程序会读该会话在本地的聊天记录，让模型提炼出<b>「我」这一方的说话风格</b>与近期上下文，存成风格档案（<code>HistoryProfiles/&lt;昵称&gt;.md</code>）。<br>
-                            <b>启用后该用户不再使用上面选的 Prompt 文件</b>（记忆仍然照常合并）；想换回来取消勾选并保存即可。<br>
+                            <b>启用后该用户不再使用上面选的 Prompt 文件</b>（记忆仍然照常合并）；想换回来在微信助手「历史学习」页关闭即可。<br>
                             只读本地微信数据库，不操作微信界面；聊天记录的内容会进模型上下文，请注意隐私。
                         </small>
-                        <label for="profileModelSelect" style="display:block; margin-top:10px;">档案生成模型（留空 = 用上面「Chat 模型」）:</label>
+                        <label for="profileModelSelect" style="display:block; margin-top:10px;">档案生成模型（留空 = 用「Chat 模型」）:</label>
                         <select id="profileModelSelect" name="temp_HISTORY_PROFILE_MODEL" style="max-width:340px;">
                             <option value="">（留空，用 Chat 模型）</option>
                             <option value="other">其它（自定义）</option>
                         </select>
                         <input type="text" id="customHistoryProfileModel" class="custom-input" placeholder="手填模型名（同一 API 地址下要真实存在）" style="display:none;">
                         <input type="hidden" id="finalHistoryProfileModel" name="HISTORY_PROFILE_MODEL" value="{{ config.HISTORY_PROFILE_MODEL or '' }}">
-                        <button type="button" class="fetch-models-btn" id="fetchModels_profile" onclick="fetchModels('profile')" title="按「Chat 模型」的 API 地址与 Key 调 /models 接口列出模型；档案生成用的就是这一套地址与 Key，只换模型名">获取可用模型</button>
-                        <small style="margin-left:8px;">典型用法：Chat 用本地慢模型，档案生成交给一个快模型。<br>
-                            API 地址与 Key 沿用「Chat 模型配置」那两栏，这里只决定用哪个模型名。<br>
-                            这一栏改完要先点右下角「保存配置」再生成档案 —— 生成时读的是已经落盘的 config.py。</small>
+                        <button type="button" class="fetch-models-btn" id="fetchModels_profile" onclick="fetchModels('profile')" title="按「Chat 模型」的 API 地址拉取模型列表">拉取模型列表</button>
+                        <small style="margin-left:8px;">这一栏改完要先点右下角「保存配置」再生成档案 —— 生成时读的是已经落盘的 config.py。</small>
                         <label for="HISTORY_READ_LIMIT_input" style="display:block; margin-top:10px;">生成档案时读取最近多少条消息:</label>
                         <input type="number" step="10" min="10" id="HISTORY_READ_LIMIT_input" name="HISTORY_READ_LIMIT" value="{{ config.HISTORY_READ_LIMIT or 60 }}">
                         <label for="HISTORY_PROFILE_MAX_CHARS_input" style="display:block; margin-top:10px;">风格档案字数上限:</label>
@@ -3981,7 +3975,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
 
                     <div class="form-group">
                         <div class="switch-item">
-                            <label>按需读取聊天上下文（未勾选「读聊天记录」的用户）</label>
+                            <label>按需读取聊天上下文（未启用风格档案的用户）</label>
                             <div class="switch"><label class="switch-label"><input type="checkbox" name="ENABLE_CONTEXT_FETCH" {% if config.ENABLE_CONTEXT_FETCH %}checked{% endif %}><span class="slider round"></span></label></div>
                         </div>
                         <small>
@@ -3993,7 +3987,6 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         <label for="CONTEXT_MAX_CHARS_input" style="display:block; margin-top:10px;">注入背景的字数上限:</label>
                         <input type="number" step="200" min="500" id="CONTEXT_MAX_CHARS_input" name="CONTEXT_MAX_CHARS" value="{{ config.CONTEXT_MAX_CHARS or 2500 }}">
                     </div>
-                    <small>提示：修改了用户对应的Prompt文件后保存配置时将自动清除该用户的上下文记忆。</small>
                 </div>
 
                 <div id="section-fun-lab" class="content-panel">

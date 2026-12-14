@@ -30,6 +30,7 @@ import json
 from threading import Timer
 from bs4 import BeautifulSoup
 from urllib.parse import urlparse
+import websearch
 import os
 import ctypes
 os.environ["PROJECT_NAME"] = 'iwyxdxl/WeChatBot_WXAUTO_SE'
@@ -567,19 +568,7 @@ client = OpenAI(
     base_url=DEEPSEEK_BASE_URL
 )
 
-#初始化在线 AI 客户端 (如果启用)
-online_client: Optional[OpenAI] = None
-if ENABLE_ONLINE_API:
-    try:
-        online_client = OpenAI(
-            api_key=ONLINE_API_KEY,
-            base_url=ONLINE_BASE_URL
-        )
-        logger.info("联网搜索 API 客户端已初始化。")
-    except Exception as e:
-        logger.error(f"初始化联网搜索 API 客户端失败: {e}", exc_info=True)
-        ENABLE_ONLINE_API = False # 初始化失败则禁用该功能
-        logger.warning("由于初始化失败，联网搜索功能已被禁用。")
+# 联网搜索直接抓取搜索引擎结果，实现在 websearch.py，不需要额外的模型客户端和 API Key
 
 # 初始化辅助模型客户端 (如果启用)
 assistant_client: Optional[OpenAI] = None
@@ -1132,7 +1121,7 @@ def get_deepseek_response(message, user_id, store_context=True, is_summary=False
                 # === virtual-life 记忆桥接：按当前消息检索 top5 相关记忆替换全量 50 条 ===
                 try:
                     from vl_memory_bridge import render_memories_block
-                    retrieval_block = render_memories_block(user_id, message, top_k=5)
+                    retrieval_block = render_memories_block(user_id, message)
                     if retrieval_block:
                         marker = "## 记忆片段"
                         if marker in user_prompt:
@@ -1143,6 +1132,14 @@ def get_deepseek_response(message, user_id, store_context=True, is_summary=False
                         logger.debug(f"已为 {user_id} 注入检索式记忆（top5）")
                 except Exception as _mem_err:
                     logger.warning(f"记忆桥接失败（退回全量记忆，不影响主流程）: {_mem_err}")
+                # === 插件系统：augment_prompt（插件知识/记忆块注入，失败跳过） ===
+                try:
+                    from plugins import _loader as _plg
+                    _plg_extra = _plg.dispatch_prompt_augment(user_id, message)
+                    if _plg_extra:
+                        user_prompt = user_prompt + "\n\n" + _plg_extra
+                except Exception as _plg_err:
+                    logger.debug(f"插件 augment_prompt 异常(忽略): {_plg_err}")
                 messages_to_send.append({"role": "system", "content": user_prompt})
             except FileNotFoundError as e:
                 logger.error(f"用户 {user_id} 的提示文件错误: {e}，使用默认提示。")
@@ -1453,7 +1450,7 @@ def sync_listen_from_config():
         if not isinstance(entry, (list, tuple)) or not entry:
             continue
         name = str(entry[0] or '').strip()
-        if not name or name in wx.listen:
+        if not name or name == ROBOT_WX_NAME or name in wx.listen:
             continue
         if now - _listen_add_fails.get(name, 0) < 60:
             continue
@@ -1635,6 +1632,13 @@ def message_listener(msg, chat):
     msgattr = msg.attr
     logger.info(f'收到来自聊天窗口 "{who}" 中用户 "{sender}" 的原始消息 (类型: {msgtype}, 属性: {msgattr}): {original_content[:100]}')
 
+    # === 助手留档：只要进了监听就记，与「要不要回复」无关（群消息没 @ 也要记） ===
+    try:
+        import assistant_bridge as _ab
+        _ab.record_from_message(msg, who, is_group=is_user_group_chat(who))
+    except Exception as _ab_err:
+        logger.warning(f"助手留档失败: {_ab_err}")
+
     if msgattr == 'tickle':
         if "我拍了拍" in original_content:
             logger.info("检测到自己触发的拍一拍，已忽略。")
@@ -1653,13 +1657,27 @@ def message_listener(msg, chat):
 
     if msgtype == 'voice':
         voicetext = msg.to_text()
+        # === 插件系统：语音先给插件转写机会（whisper-stt 等），必须在
+        #     占位文本包装之前——否则 handle_wxauto_message 里的 on_incoming
+        #     看到的已经是非空的"[语音消息]"，转写永远不会触发 ===
+        if not voicetext:
+            try:
+                from plugins import _loader as _plg
+                _plg_ctx = _plg.make_ctx(username=who, msg=msg, content="",
+                                         is_group=is_user_group_chat(who),
+                                         sender=sender)
+                _plg.dispatch_capture("on_incoming", _plg_ctx)
+                voicetext = (_plg_ctx.get("content") or "").strip()
+            except Exception as _plg_err:
+                logger.debug(f"插件语音转写调度失败(忽略): {_plg_err}")
         # 语音取不到文字是常态（兼容层不做语音转文字），但「为什么没有」有分别：
         # 微信没把音频落盘 vs 库/索引读不到。附一句说明，别让模型以为用户没说话。
         voice_note = ''
-        try:
-            voice_note = msg.voice_note()
-        except Exception as voice_err:
-            logger.debug(f"语音可用性查询失败: {voice_err}")
+        if not voicetext:
+            try:
+                voice_note = msg.voice_note()
+            except Exception as voice_err:
+                logger.debug(f"语音可用性查询失败: {voice_err}")
         suffix = f"（{voice_note}）" if voice_note else ""
         original_content = (f"[语音消息]: {voicetext}{suffix}")
     
@@ -1769,7 +1787,17 @@ def message_listener(msg, chat):
         at_triggered = False
         keyword_triggered = False
 
-        if not ACCEPT_ALL_GROUP_CHAT_MESSAGES and ENABLE_GROUP_AT_REPLY and ROBOT_WX_NAME:
+        # 不 @ 也回复：全局开关 + 该群在「通讯管理」里的开关都打开才算
+        group_no_at = False
+        if ACCEPT_ALL_GROUP_CHAT_MESSAGES:
+            try:
+                import assistant_bridge as _ab
+                group_no_at = _ab.reply_without_at(who)
+            except Exception as _ab_err:
+                logger.debug(f"读取群 '{who}' 的不@也回复设置失败，按需要@处理: {_ab_err}")
+        no_at_allowed = ACCEPT_ALL_GROUP_CHAT_MESSAGES and group_no_at
+
+        if not no_at_allowed and ENABLE_GROUP_AT_REPLY and ROBOT_WX_NAME:
             temp_content_after_at_check = processed_group_content
             
             unicode_at_pattern = f'@{re.escape(ROBOT_WX_NAME)}\u2005'
@@ -1795,10 +1823,10 @@ def message_listener(msg, chat):
                 keyword_triggered = True
                 logger.info(f"群聊 '{who}' 中检测到关键词。")
         
-        basic_trigger_met = ACCEPT_ALL_GROUP_CHAT_MESSAGES or at_triggered or keyword_triggered
+        basic_trigger_met = no_at_allowed or at_triggered or keyword_triggered
 
         if basic_trigger_met:
-            if not ACCEPT_ALL_GROUP_CHAT_MESSAGES:
+            if not no_at_allowed:
                 if at_triggered and keyword_triggered:
                     logger.info(f"群聊 '{who}' 消息因 @机器人 和关键词触发基本处理条件。")
                 elif at_triggered:
@@ -1806,7 +1834,7 @@ def message_listener(msg, chat):
                 elif keyword_triggered:
                     logger.info(f"群聊 '{who}' 消息因关键词触发基本处理条件。")
             else:
-                logger.info(f"群聊 '{who}' 消息符合全局接收条件，触发基本处理条件。")
+                logger.info(f"群聊 '{who}' 已打开「不@也自动回复」，触发基本处理条件。")
 
             if keyword_triggered and GROUP_KEYWORD_REPLY_IGNORE_PROBABILITY:
                 should_process_this_message = True
@@ -1819,7 +1847,8 @@ def message_listener(msg, chat):
                 logger.info(f"群聊 '{who}' 消息满足基本触发条件，但未通过总回复概率 {GROUP_CHAT_RESPONSE_PROBABILITY}%，将忽略。")
         else:
             should_process_this_message = False
-            logger.info(f"群聊 '{who}' 消息 (发送者: {sender}) 未满足任何基本触发条件（全局、@、关键词），将忽略。")
+            logger.info(f"群聊 '{who}' 消息 (发送者: {sender}) 未满足触发条件（该群未打开「不@也自动回复」，"
+                        f"且没有 @机器人 或命中关键词），将忽略。")
         
         if should_process_this_message:
             if not msgtype == 'image':
@@ -2198,6 +2227,14 @@ def _handle_text_command_if_any(original_content: str, user_id: str,
         cmd_arg = normalized[len(cmd_name):].strip()
         reply_text = None
 
+        # === 插件系统：插件指令（冲突名在加载时已被剔除，这里只会命中插件自有指令） ===
+        try:
+            from plugins import _loader as _plg
+            if _plg.try_handle_command(cmd_name, cmd_arg, user_id):
+                return True
+        except Exception as _plg_err:
+            logger.warning(f"插件指令执行异常: {_plg_err}")
+
         if normalized == '/重启' or normalized == '/re':
             reply_text = '重启程序中，请稍后...'
             command_label = '[命令]/重启' if normalized == '/重启' else '[命令]/re'
@@ -2378,15 +2415,15 @@ def _handle_text_command_if_any(original_content: str, user_id: str,
         return False
 
 def _assistant_record_incoming(who, msg, content):
-    """把收到的消息写进助手数据层（失败不影响主流程）。"""
+    """把处理链加工过的正文（语音转写/识图描述）回写进助手消息中心。
+
+    入库本身在 message_listener 入口做，这里只补内容，失败不影响主流程。
+    """
     try:
         import assistant_bridge as _ab
-        _ab.record_incoming(who, content,
-                            msg_type=getattr(msg, 'type', 'text'),
-                            sender=getattr(msg, 'sender', '') or '',
-                            is_group=is_user_group_chat(who))
+        _ab.enrich_incoming(msg, who, content)
     except Exception as _ab_err:
-        logger.debug(f"助手记录消息失败: {_ab_err}")
+        logger.warning(f"助手回写消息失败: {_ab_err}")
 
 
 def handle_wxauto_message(msg, who):
@@ -2400,6 +2437,21 @@ def handle_wxauto_message(msg, who):
         username = who
         # 获取原始消息内容
         original_content = getattr(msg, 'content', None) or getattr(msg, 'text', None)
+
+        # === 插件系统：on_incoming（语音转文字等可改写正文；失败不影响主流程） ===
+        try:
+            from plugins import _loader as _plg
+            _plg_ctx = _plg.make_ctx(username=username, msg=msg,
+                                     content=original_content,
+                                     is_group=is_user_group_chat(who),
+                                     sender=getattr(msg, 'sender', None))
+            _plg.dispatch_capture("on_incoming", _plg_ctx)
+            if _plg_ctx.get("content") is not None:
+                original_content = _plg_ctx["content"]
+            if _plg_ctx.get("suppress"):
+                return
+        except Exception as _plg_err:
+            logger.debug(f"插件 on_incoming 异常(忽略): {_plg_err}")
 
         # 如果消息内容为空，则直接返回
         if not original_content:
@@ -2645,10 +2697,11 @@ def process_user_messages(user_id):
             # 1. 检测是否需要联网
             search_content = needs_online_search(merged_message, user_id)
             if search_content:
-                # 2. 如果需要，调用在线 API
+                # 2. 如果需要，抓搜索引擎。只把搜索关键词发给搜索引擎，
+                #    整段上下文会让 Bing 抓不到对应结果。
                 logger.info(f"尝试为用户 {user_id} 执行在线搜索...")
+                online_info = get_online_model_response(search_content, user_id)
                 merged_message = f"用户原始信息：\n{merged_message}\n\n需要进行联网搜索的信息：\n{search_content}"
-                online_info = get_online_model_response(merged_message, user_id)
 
                 if online_info:
                     # 3. 如果成功获取在线信息，构建新的提示给主 AI
@@ -2695,23 +2748,48 @@ def process_user_messages(user_id):
             if "## 记忆片段" in reply:
                 logger.info(f"回复包含记忆片段标记，已屏蔽发送给用户 {user_id}。")
             else:
-                # --- 助手：待确认判定（挂起则进待办，由 WebUI 决定是否发送）---
+                # --- 助手：不回复的直接丢弃；需要确认的挂成待办由 WebUI 决定是否发送 ---
                 held = False
+                dropped = False
                 if not is_auto_message:
                     try:
                         import assistant_bridge as _ab
-                        held, hold_tags = _ab.should_hold(username, assistant_original, reply)
-                        if held:
-                            _ab.hold_reply(username, assistant_original, reply,
-                                           sender=sender_name,
-                                           is_group=is_user_group_chat(username),
-                                           tags=hold_tags)
+                        dropped = _ab.should_drop(username)
+                        if dropped:
+                            logger.info(f"助手：「{username}」设为不自动回复，本条回复已丢弃（消息仍有记录）。")
+                        else:
+                            held, hold_tags = _ab.should_hold(username, assistant_original, reply)
+                            if held:
+                                _ab.hold_reply(username, assistant_original, reply,
+                                               sender=sender_name,
+                                               is_group=is_user_group_chat(username),
+                                               tags=hold_tags)
                     except Exception as _ab_err:
                         logger.warning(f"助手待确认判定失败（按原逻辑直接发送）: {_ab_err}")
                         held = False
+                        dropped = False
 
-                if not held:
-                    send_reply(user_id, sender_name, username, merged_message, reply)
+                if not held and not dropped:
+                    # === 插件系统：on_before_send 可改写/拦截；发送后 on_after_send（异步） ===
+                    _plg_ctx = None
+                    _plg_block = False
+                    try:
+                        from plugins import _loader as _plg
+                        _plg_ctx = _plg.make_ctx(username=username, user_id=user_id,
+                                                 content=reply, reply=reply,
+                                                 is_group=is_user_group_chat(username))
+                        _plg_block = bool(_plg.dispatch_before_send(_plg_ctx))
+                        if not _plg_block:
+                            reply = _plg_ctx.get("reply") or reply
+                    except Exception as _plg_err:
+                        logger.debug(f"插件 on_before_send 异常(忽略): {_plg_err}")
+                    if not _plg_block:
+                        send_reply(user_id, sender_name, username, merged_message, reply)
+                        if _plg_ctx is not None:
+                            try:
+                                _plg.dispatch_async("on_after_send", _plg_ctx)
+                            except Exception as _plg_err:
+                                logger.debug(f"插件 on_after_send 调度失败(忽略): {_plg_err}")
         else:
             logger.error(f"未能为用户 {user_id} 生成任何回复。")
             
@@ -4385,7 +4463,7 @@ def save_recurring_reminders():
                     pass
 
 def assistant_reminder_ops():
-    """给助手 WebUI 提供的提醒操作接口：提醒以内存列表为准，取消必须走这里。"""
+    """给助手 WebUI 提供的提醒操作接口：提醒以内存列表为准，增删都必须走这里。"""
     def _remove(match):
         keys = ("reminder_type", "user_id", "content", "target_datetime_str", "time_str")
         want = {k: str(match.get(k) or "") for k in keys}
@@ -4400,7 +4478,49 @@ def assistant_reminder_ops():
         logger.info(f"助手取消了提醒：{want['user_id']} / {want['content']}")
         return True, f"已取消提醒：{want['content']}"
 
-    return {"remove": _remove}
+    def _add(item):
+        """助手新建提醒：一次性带 target_datetime_str，每日带 time_str。"""
+        if not isinstance(item, dict):
+            return False, "提醒格式不正确"
+        user_id = str(item.get("user_id") or "").strip()
+        content = str(item.get("content") or "").strip()
+        rtype = str(item.get("reminder_type") or "one-off").strip()
+        if not user_id or not content:
+            return False, "缺少提醒对象或内容"
+        if rtype == "recurring":
+            time_str = str(item.get("time_str") or "").strip()
+            try:
+                datetime.strptime(time_str, '%H:%M')
+            except (ValueError, TypeError):
+                return False, "每日提醒时间要写成 HH:MM"
+            new_reminder = {"reminder_type": "recurring", "user_id": user_id,
+                            "time_str": time_str, "content": content}
+            with recurring_reminder_lock:
+                if any(r.get('reminder_type') == 'recurring' and r.get('user_id') == user_id
+                       and r.get('time_str') == time_str and r.get('content') == content
+                       for r in recurring_reminders):
+                    return False, f"同样的每日提醒已存在（{time_str} {content}）"
+                recurring_reminders.append(new_reminder)
+                save_recurring_reminders()
+            logger.info(f"助手添加了【每日】提醒：{user_id} {time_str} / {content}")
+            return True, f"已添加每日提醒：每天 {time_str} · {content}"
+
+        target_datetime_str = str(item.get("target_datetime_str") or "").strip()
+        try:
+            target_dt = datetime.strptime(target_datetime_str, '%Y-%m-%d %H:%M')
+        except (ValueError, TypeError):
+            return False, "提醒时间要写成 YYYY-MM-DD HH:MM"
+        if target_dt <= datetime.now():
+            return False, "这个时间已经过了，换一个未来的时间"
+        new_reminder = {"reminder_type": "one-off", "user_id": user_id,
+                        "target_datetime_str": target_datetime_str, "content": content}
+        with recurring_reminder_lock:
+            recurring_reminders.append(new_reminder)
+            save_recurring_reminders()
+        logger.info(f"助手添加了【一次性】提醒：{user_id} {target_datetime_str} / {content}")
+        return True, f"已添加提醒：{target_datetime_str} · {content}"
+
+    return {"remove": _remove, "add": _add}
 
 
 def recurring_reminder_checker():
@@ -4585,67 +4705,32 @@ def needs_online_search(message: str, user_id: str) -> Optional[str]:
         logger.error(f"联网检测失败，用户: {user_id}，错误: {e}", exc_info=True)
         return None  # 出错时默认不需要联网
 
-# --- 调用在线模型的函数 ---
+# --- 联网搜索：获取参考资料 ---
 def get_online_model_response(query: str, user_id: str) -> Optional[str]:
     """
-    使用配置的在线 API 获取搜索结果。
+    获取联网参考资料（搜索引擎抓取，不再调用在线大模型）。
 
     参数:
-        query (str): 要发送给在线模型的查询（通常是用户消息）。
+        query (str): 要发送给搜索的查询（通常是用户消息）。
         user_id (str): 用户标识符 (用于日志)。
 
     返回:
-        Optional[str]: 在线 API 的回复内容，如果失败则返回 None。
+        Optional[str]: 参考文本，失败返回 None。
     """
-    if not online_client: # 检查在线客户端是否已成功初始化
-        logger.error(f"在线 API 客户端未初始化，无法为用户 {user_id} 执行在线搜索。")
-        return None
-
-    # 获取当前时间并格式化为字符串
     current_time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    # 结合固定的提示词、当前时间和用户查询
-    online_query_prompt = f"请在互联网上查找相关信息，忽略过时信息，并给出简要的回答。\n{ONLINE_FIXED_PROMPT}\n当前时间：{current_time_str}\n\n{query}"
+    search_query = query
+    if ONLINE_FIXED_PROMPT:
+        search_query = f"{query}\n{ONLINE_FIXED_PROMPT}"
 
     try:
-        logger.info(f"调用在线 API - 用户: {user_id}, 查询: '{query[:100]}...'")
-        # 使用 online_client 调用在线模型
-        response = online_client.chat.completions.create(
-            model=ONLINE_MODEL,
-            messages=[{"role": "user", "content": online_query_prompt}],
-            temperature=ONLINE_API_TEMPERATURE,
-            max_tokens=ONLINE_API_MAX_TOKEN,
-            stream=False
-        )
-
-        if not response.choices:
-            logger.error(f"在线 API 返回了空的选择项，用户: {user_id}")
+        logger.info(f"联网搜索 - 用户: {user_id}, 查询: '{search_query[:100]}...'")
+        material = websearch.build_online_material(
+            search_query, WEB_SEARCH_RESULT_COUNT, WEB_FETCH_PAGE_COUNT, logger)
+        if not material:
             return None
-
-        # 检查在线API是否返回了空的消息内容
-        message_content = response.choices[0].message.content
-        if message_content is None:
-            logger.error(f"在线API返回了空的信息，可能是因为触发了安全检查机制，请修改Prompt并清空上下文再试 (用户: {user_id})")
-            return None
-
-        reply = message_content.strip()
-        # 清理回复，去除思考过程
-        if "</think>" in reply:
-            reply = reply.split("</think>", 1)[1].strip()
-        logger.info(f"在线 API 响应 (用户 {user_id}): {reply}")
-        return reply
-
+        return f"当前时间：{current_time_str}\n\n{material}"
     except Exception as e:
-        msg = str(e)
-        low = msg.lower()
-        if any(k in low for k in ("401", "402", "invalid token", "insufficient",
-                                  "quota", "balance")) or "余额" in msg:
-            # 这类错误以前也回一句「抱歉，在线搜索功能暂时出错了。」，而那句话会被当成
-            # 「搜索到的参考信息」塞进主模型的提示词里，看起来就像"联网结果经常是空的"。
-            logger.error(f"联网搜索被跳过：在线 API 拒绝了凭据（{msg[:140]}）。"
-                         f"多半是 {ONLINE_BASE_URL} 的 Key 欠费或过期，"
-                         f"充值/换 Key 后重启机器人才恢复。")
-        else:
-            logger.error(f"调用在线 API 失败，用户: {user_id}: {e}", exc_info=True)
+        logger.error(f"联网搜索失败，用户: {user_id}: {e}", exc_info=True)
         return None
 
 def monitor_memory_usage():
@@ -4960,10 +5045,13 @@ def main():
         #     logger.error(f"\033[31m无法初始化微信接口，请确保您安装的是微信4.1.2版本，并且已经登录！\033[0m")
         #     exit(1)
 
-        for user_name in user_names:
+        for user_name in list(user_names):
             if user_name == ROBOT_WX_NAME:
-                logger.error(f"\033[31m您填写的用户列表中包含自己登录的微信昵称，请删除后再试！\033[0m")
-                exit(1)
+                # 通讯录整体同步进监听列表后，自己的昵称可能被动进来；跳过而不是拒绝启动
+                logger.warning(f"监听列表里的 {user_name} 是自己登录的微信昵称，已跳过。")
+                user_names.remove(user_name)
+                prompt_mapping.pop(user_name, None)
+                continue
             ListenChat = wx.AddListenChat(nickname=user_name, callback=message_listener)
             if ListenChat:
                 logger.info(f"成功添加监听用户{ListenChat}")
@@ -5078,6 +5166,49 @@ def main():
                       reminder_ops=assistant_reminder_ops())
         except Exception as _ab_err:
             logger.warning(f"助手桥接启动失败（不影响机器人运行）: {_ab_err}")
+
+        # 启动插件系统（语音/生图/工具等；单个插件故障不影响机器人）
+        try:
+            from plugins import _loader as _plg
+            _plg.init_host(
+                wx=wx, logger=logger,
+                send_text=lambda user, text: send_reply(user, user, user, '', text),
+                send_cmd=lambda user, label, text: send_reply(user, user, user, label, text,
+                                                              is_system_message=True),
+                send_file=lambda user, path: wx.SendFiles(path, who=user),
+                llm=lambda messages: call_chat_api_with_retry(messages, 'plugin',
+                                                              is_summary=True),
+                vision=recognize_image,
+                get_config=get_dynamic_config,
+            )
+            _plg.load_all()
+        except Exception as _plg_err:
+            logger.warning(f"插件系统启动失败（不影响机器人运行）: {_plg_err}")
+
+        # UI 卡死看门狗：SendMsg/SendFiles 的 UIA 调用阻塞超过 180s（典型为 SetFocus 冻结、
+        # 全局 UI 锁被占死）时退出进程，由 WebUI 的守护线程自动重启恢复。
+        try:
+            from wxbot import ui_op_state as _ui_op_state
+
+            def _ui_stall_watchdog():
+                while True:
+                    time.sleep(15)
+                    try:
+                        st = _ui_op_state()
+                    except Exception:
+                        continue
+                    if st.get("ts") and time.time() - st["ts"] > 180:
+                        logger.critical(f"UI 操作阻塞超过 180s（{st.get('desc')}），自杀重启恢复")
+                        for _h in logger.handlers:
+                            try:
+                                _h.flush()
+                            except Exception:
+                                pass
+                        os._exit(43)
+
+            threading.Thread(target=_ui_stall_watchdog, name="UIStallWatchdog", daemon=True).start()
+        except Exception as _wd_err:
+            logger.warning(f"UI 卡死看门狗启动失败: {_wd_err}")
 
         logger.info("\033[32mBOT已成功启动并运行中...\033[0m")
 

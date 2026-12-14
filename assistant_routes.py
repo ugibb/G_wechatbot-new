@@ -6,13 +6,17 @@
 """
 from __future__ import annotations
 
+import ast
 import json
+import os
 import re
+import shutil
 import time
+from datetime import datetime
 from pathlib import Path
 
 import psutil
-from flask import jsonify, render_template, request
+from flask import jsonify, render_template, request, send_from_directory
 
 import assistant_store as store
 
@@ -21,6 +25,27 @@ LOG_DIR = BASE_DIR / "logs"
 PROMPTS_DIR = BASE_DIR / "prompts"
 
 LOG_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}) - (\w+) - (.*)$")
+
+# 人设文件要求的固定骨架：只有「输出示例」用 \ 分隔短句，其余正常成文。
+PROMPT_TEMPLATE = (
+    "\n请严格按照以下格式生成提示词（仅参考以下格式，将...替换为合适的内容，不要输出其他多余内容）。"
+    "\n注意：仅在<# 输出示例>部分需要输出以'\\'进行分隔的短句，且不输出逗号和句号，其它部分应当正常输出。"
+    "\n\n# 任务"
+    "\n你需要扮演指定角色，根据角色的经历，模仿她的语气进行线上的日常对话。"
+    "\n\n# 角色"
+    "\n你将扮演...。"
+    "\n\n# 外表"
+    "\n...。"
+    "\n\n# 经历"
+    "\n...。"
+    "\n\n# 性格"
+    "\n...。"
+    "\n# 输出示例"
+    "\n...\\...\\..."
+    "\n...\\..."
+    "\n\n# 喜好"
+    "\n...。\n"
+)
 
 
 # ---------------------------------------------------------------- 小工具
@@ -103,10 +128,6 @@ def _default_persona(pairs: list[list[str]]) -> str:
     return files[0].stem if files else "默认"
 
 
-def _is_listening(chat: str) -> bool:
-    return any(p[0] == chat for p in _listen_pairs())
-
-
 def _ensure_listening(chat: str) -> dict:
     """把联系人加进 LISTEN_LIST；机器人运行中会自动补加监听，不用重启。"""
     pairs = _listen_pairs()
@@ -170,6 +191,31 @@ def _read_marks() -> dict:
 def _unread_map(convs: list[dict]) -> dict:
     marks = _read_marks()
     return store.unread_counts({c["chat_name"]: int(marks.get(c["chat_name"], 0)) for c in convs})
+
+
+def _contact_names() -> list[str]:
+    """通讯录名单：联系人表 + 有过消息的会话。"""
+    names = [c.get("chat_name") for c in store.list_contacts(limit=1000)]
+    names += [c.get("chat_name") for c in store.conversations(300)]
+    out = []
+    for n in names:
+        n = str(n or "").strip()
+        if n and n not in out:
+            out.append(n)
+    return out
+
+
+def _reconcile_listening(chats: list[str] | None = None) -> list[str]:
+    """在名单里就该监听：把缺失的会话补进 LISTEN_LIST，返回本次新增的昵称。"""
+    known = {p[0] for p in _listen_pairs()}
+    missing = [c for c in (chats if chats is not None else _contact_names()) if c not in known]
+    if not missing:
+        return []
+    pairs = _listen_pairs()
+    persona = _default_persona(pairs)
+    pairs.extend([[c, persona] for c in missing])
+    _ce().update_config({"LISTEN_LIST": pairs})
+    return missing
 
 
 def _persona_name(chat: str) -> str:
@@ -346,8 +392,27 @@ def register_assistant_routes(app):
         if rows:
             marks[chat] = int(rows[-1]["id"])
             store.set_setting("read_marks", marks)
-        return _ok(chat=chat, messages=rows, contact=store.get_contact(chat) or {},
+        return _ok(chat=chat, messages=[_light_msg(r) for r in rows],
+                   contact=store.get_contact(chat) or {},
                    bot=_bot_state())
+
+    @app.route("/assistant/api/message/<int:mid>")
+    @login_required
+    def api_message_detail(mid):
+        row = store.get_message(mid)
+        if not row:
+            return _err("消息不存在", 404)
+        return _ok(message=row)
+
+    # 媒体本体：下载后落在 data/media，这里按相对路径原样发给前端
+    @app.route("/assistant/media/<path:rel>")
+    @login_required
+    def assistant_media(rel):
+        root = store.MEDIA_DIR
+        target = (root / rel).resolve()
+        if not str(target).startswith(str(root.resolve()) + os.sep) or not target.is_file():
+            return _err("文件不存在", 404)
+        return send_from_directory(str(root), rel)
 
     @app.route("/assistant/api/read-all", methods=["POST"])
     @login_required
@@ -469,7 +534,55 @@ def register_assistant_routes(app):
     @app.route("/assistant/api/reminders")
     @login_required
     def api_reminders():
-        return _ok(reminders=_bot_reminders())
+        cfg = _cfg()
+        return _ok(reminders=_bot_reminders(), bot=_bot_state(),
+                   voice_call=bool(cfg.get("USE_VOICE_CALL_FOR_REMINDERS")),
+                   enabled=bool(cfg.get("ENABLE_REMINDERS")))
+
+    @app.route("/assistant/api/reminders/voice", methods=["POST"])
+    @login_required
+    def api_reminder_voice():
+        """提醒改用语音通话的开关（挂在提醒卡片上，不单独占一个配置页）。"""
+        on = bool(_body().get("enabled"))
+        try:
+            _ce().update_config({"USE_VOICE_CALL_FOR_REMINDERS": on})
+        except Exception as e:
+            return _err(f"写入配置失败：{e}", 500)
+        return _ok(voice_call=on, need_restart=True)
+
+    @app.route("/assistant/api/reminders", methods=["POST"])
+    @login_required
+    def api_reminder_add():
+        """新建提醒：走 outbox 交给机器人写内存列表，改完即时生效，不用重启。"""
+        b = _body()
+        user = str(b.get("user_id") or "").strip()
+        content = str(b.get("content") or "").strip()
+        rtype = str(b.get("reminder_type") or "one-off").strip()
+        if not user:
+            return _err("先选提醒发给谁")
+        if not content:
+            return _err("提醒内容不能为空")
+        if rtype not in ("one-off", "recurring"):
+            return _err("提醒类型只能是一次性或每日")
+        when = {"reminder_type": rtype, "user_id": user, "content": content}
+        if rtype == "recurring":
+            ts = str(b.get("time_str") or "").strip()
+            if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", ts):
+                return _err("每日提醒时间要写成 HH:MM")
+            when["time_str"] = ts
+        else:
+            ts = str(b.get("target_datetime_str") or "").strip()
+            try:
+                target = datetime.strptime(ts, "%Y-%m-%d %H:%M")
+            except ValueError:
+                return _err("提醒时间要写成 YYYY-MM-DD HH:MM")
+            if target <= datetime.now():
+                return _err("这个时间已经过了，换一个未来的时间")
+            when["target_datetime_str"] = ts
+        if not _bot_state().get("alive"):
+            return _err("机器人没在运行，提醒要等机器人启动后才会写入")
+        outbox_id = store.create_outbox("add_reminder", chat_name=user, payload={"reminder": when})
+        return _ok(outbox_id=outbox_id, reminder=when)
 
     @app.route("/assistant/api/reminders/cancel", methods=["POST"])
     @login_required
@@ -486,6 +599,7 @@ def register_assistant_routes(app):
     def api_contacts():
         ctype = request.args.get("type") or None
         keyword = (request.args.get("keyword") or "").strip()
+        _reconcile_listening()          # 名单里的一律在监听，缺的补进 config.py
         rows = _all_contacts(ctype, keyword)
         return _ok(contacts=rows,
                    total=len(rows),
@@ -512,14 +626,12 @@ def register_assistant_routes(app):
             tags=tags if tags is not None else cur.get("tags", []),
             auto_reply=int(b["auto_reply"]) if b.get("auto_reply") is not None
             else int(cur.get("auto_reply", 1)),
+            reply_without_at=b["reply_without_at"] if b.get("reply_without_at") is not None
+            else int(cur.get("reply_without_at", 0) or 0),
             profile=b.get("profile") if b.get("profile") is not None else cur.get("profile", {}),
         )
-        # 「自动回复 / 每条都需确认」才需要监听；选「不自动回复」的只留档案，不进监听列表
-        if int(saved.get("auto_reply") or 0) in (1, 2):
-            listen = _ensure_listening(name)
-        else:
-            listen = {"listening": _is_listening(name), "persona": "", "added": False}
-        return _ok(contact=saved, listen=listen)
+        # 在名单里就是监听：三种状态都进监听列表，区别只在要不要开口
+        return _ok(contact=saved, listen=_ensure_listening(name))
 
     @app.route("/assistant/api/contacts/delete", methods=["POST"])
     @login_required
@@ -549,13 +661,13 @@ def register_assistant_routes(app):
         }
         msgs = store.list_messages(chat, limit=400)
         in_n = sum(1 for m in msgs if m["direction"] == "in")
-        recent = msgs[:20][::-1]
+        recent = sorted(msgs, key=lambda m: (m["ts"], m["id"]), reverse=True)[:20]
         todos = [t for t in store.list_todos("pending", 200) if t["chat_name"] == chat]
         return _ok(contact=contact,
                    stats={"in": in_n, "out": len(msgs) - in_n, "total": len(msgs),
-                          "last_ts": int(msgs[0]["ts"]) if msgs else 0,
+                          "last_ts": int(max((m["ts"] for m in msgs), default=0)),
                           "pending_todos": len(todos)},
-                   recent=recent)
+                   recent=[_light_msg(m) for m in recent])
 
     # ------------------------------------------------------------ 语音通话
 
@@ -616,6 +728,53 @@ def register_assistant_routes(app):
         PROMPTS_DIR.mkdir(parents=True, exist_ok=True)
         (PROMPTS_DIR / f"{name}.md").write_text(content, encoding="utf-8")
         return _ok(name=name, chars=len(content))
+
+    @app.route("/assistant/api/personas/file/delete", methods=["POST"])
+    @login_required
+    def api_persona_delete():
+        name = str(_body().get("name") or "").strip()
+        if not _safe_name(name):
+            return _err("非法的文件名")
+        path = PROMPTS_DIR / f"{name}.md"
+        if not path.exists():
+            return _err("人设文件不存在", 404)
+        used = []
+        for row in _cfg().get("LISTEN_LIST") or []:
+            if isinstance(row, (list, tuple)) and len(row) > 1 and row[1] == name:
+                used.append(row[0])
+        path.unlink()
+        return _ok(name=name, used=used)
+
+    @app.route("/assistant/api/personas/generate", methods=["POST"])
+    @login_required
+    def api_persona_generate():
+        cfg = _cfg()
+        idea = str(_body().get("idea") or "").strip()
+        if len(idea) < 4:
+            return _err("先用一句话描述这个角色，比如「25 岁插画师，慢热但嘴硬」")
+        api_key = str(cfg.get("DEEPSEEK_API_KEY") or "")
+        if not api_key:
+            return _err("DEEPSEEK_API_KEY 是空的，先去「模型与 API」填好并保存")
+        try:
+            import openai
+
+            client = openai.OpenAI(base_url=cfg.get("DEEPSEEK_BASE_URL") or None, api_key=api_key)
+            completion = client.chat.completions.create(
+                model=str(cfg.get("MODEL") or "deepseek-chat"),
+                messages=[{"role": "user", "content": idea + PROMPT_TEMPLATE}],
+                temperature=float(cfg.get("TEMPERATURE") or 0.7),
+                max_tokens=5000,
+                timeout=120,
+            )
+            text = completion.choices[0].message.content or ""
+        except Exception as e:
+            return _err("生成失败：%s" % str(e)[:180])
+        if "</think>" in text:
+            text = text.split("</think>", 1)[1]
+        text = text.strip()
+        if not text:
+            return _err("模型没有返回内容，换一个说法再试")
+        return _ok(text=text, model=str(cfg.get("MODEL") or "deepseek-chat"))
 
     @app.route("/assistant/api/personas/listen", methods=["POST"])
     @login_required
@@ -814,6 +973,11 @@ def register_assistant_routes(app):
             elif action == "stop":
                 ce.stop_bot()
                 _kill_bot_fallback()
+            elif action == "restart":
+                ce.stop_bot()
+                _kill_bot_fallback()
+                time.sleep(2)
+                ce.start_bot()
             else:
                 return _err("未知操作")
         except Exception as e:
@@ -901,9 +1065,7 @@ def register_assistant_routes(app):
                            wxid=cur.get("wxid", ""), remark=cur.get("remark", ""),
                            tags=cur.get("tags", []), auto_reply=level,
                            profile=cur.get("profile", {}))
-        listen = _ensure_listening(chat) if level in (1, 2) else \
-            {"listening": _is_listening(chat), "persona": "", "added": False}
-        return _ok(chat_name=chat, auto_reply=level, listen=listen)
+        return _ok(chat_name=chat, auto_reply=level, listen=_ensure_listening(chat))
 
     # ------------------------------------------------------------ 运行记录
 
@@ -921,83 +1083,375 @@ def register_assistant_routes(app):
         return _ok(file=name, files=files, lines=_read_log(name, limit, level, keyword),
                    size=int(path.stat().st_size), mtime=int(path.stat().st_mtime))
 
-    # ------------------------------------------------------------ 应用设置
+    # ------------------------------------------------------------ 模型与 API
 
-    settings_fields = [
-        {"key": "MODEL", "label": "主模型", "type": "text", "group": "模型"},
-        {"key": "DEEPSEEK_BASE_URL", "label": "模型接口地址", "type": "text", "group": "模型"},
-        {"key": "DEEPSEEK_API_KEY", "label": "API Key", "type": "secret", "group": "模型"},
-        {"key": "TEMPERATURE", "label": "温度（0-1）", "type": "number", "group": "模型"},
-        {"key": "MAX_TOKEN", "label": "单次最大输出字数", "type": "number", "group": "模型"},
-        {"key": "MAX_GROUPS", "label": "上下文轮数", "type": "number", "group": "模型"},
-        {"key": "QUEUE_WAITING_TIME", "label": "消息合并等待（秒）", "type": "number", "group": "回复"},
-        {"key": "ENABLE_AUTO_MESSAGE", "label": "主动发消息", "type": "bool", "group": "回复"},
-        {"key": "ENABLE_GROUP_AT_REPLY", "label": "群聊被@时回复", "type": "bool", "group": "回复"},
-        {"key": "ENABLE_GROUP_KEYWORD_REPLY", "label": "群聊关键词回复", "type": "bool", "group": "回复"},
-        {"key": "GROUP_KEYWORD_LIST", "label": "群聊关键词", "type": "list", "group": "回复"},
-        {"key": "ENABLE_IMAGE_RECOGNITION", "label": "图片识别", "type": "bool", "group": "能力"},
-        {"key": "ENABLE_EMOJI_RECOGNITION", "label": "表情识别", "type": "bool", "group": "能力"},
-        {"key": "ENABLE_EMOJI_SENDING", "label": "发送表情包", "type": "bool", "group": "能力"},
-        {"key": "ENABLE_ONLINE_API", "label": "联网搜索", "type": "bool", "group": "能力"},
-        {"key": "ENABLE_URL_FETCHING", "label": "链接内容抓取", "type": "bool", "group": "能力"},
-        {"key": "ENABLE_MEMORY", "label": "记忆功能", "type": "bool", "group": "记忆"},
-        {"key": "ENABLE_CONTEXT_FETCH", "label": "注入聊天记录背景", "type": "bool", "group": "记忆"},
-        {"key": "ENABLE_REMINDERS", "label": "提醒功能", "type": "bool", "group": "提醒"},
-        {"key": "USE_VOICE_CALL_FOR_REMINDERS", "label": "提醒改用语音通话", "type": "bool", "group": "提醒"},
-        {"key": "QUIET_TIME_START", "label": "免打扰开始", "type": "text", "group": "免打扰"},
-        {"key": "QUIET_TIME_END", "label": "免打扰结束", "type": "text", "group": "免打扰"},
-        {"key": "PORT", "label": "WebUI 端口", "type": "number", "group": "系统"},
+    PROVIDERS = [
+        {"name": "DeepSeek 官方", "url": "https://api.deepseek.com"},
+        {"name": "硅基流动", "url": "https://api.siliconflow.cn/v1/"},
+        {"name": "WeAPIs", "url": "https://vg.v1api.cc/v1"},
+        {"name": "月之暗面", "url": "https://api.moonshot.cn/v1"},
+        {"name": "OpenCode", "url": "https://opencode.ai/zen/v1"},
     ]
 
-    @app.route("/assistant/api/settings")
-    @login_required
-    def api_settings():
-        cfg = _cfg()
-        fields = []
-        for f in settings_fields:
-            val = cfg.get(f["key"])
-            if f["type"] == "secret":
-                val = _mask_secret(val)
-            fields.append({**f, "value": val})
-        return _ok(fields=fields, bot=_bot_state())
+    MODEL_SLOTS = [
+        {"id": "chat", "title": "Chat 模型", "hint": "日常回复用的主模型",
+         "fields": [
+             {"key": "MODEL", "label": "模型名", "type": "model"},
+             {"key": "DEEPSEEK_BASE_URL", "label": "API 地址", "type": "url"},
+             {"key": "DEEPSEEK_API_KEY", "label": "API Key", "type": "secret"},
+             {"key": "TEMPERATURE", "label": "温度（0-2）", "type": "float", "min": 0, "max": 2},
+             {"key": "MAX_TOKEN", "label": "单次最大输出", "type": "int", "min": 1, "max": 8192},
+             {"key": "MAX_GROUPS", "label": "上下文轮数", "type": "int", "min": 1, "max": 50},
+             {"key": "REMOVE_PARENTHESES", "label": "丢弃括号内的动作描写", "type": "bool"},
+         ]},
+        {"id": "assistant", "title": "辅助模型", "hint": "记忆整理、上下文判断等杂活；关闭则复用 Chat 模型",
+         "primary": "ENABLE_ASSISTANT_MODEL",
+         "fields": [
+             {"key": "ENABLE_ASSISTANT_MODEL", "label": "启用辅助模型", "type": "bool"},
+             {"key": "ASSISTANT_MODEL", "label": "模型名", "type": "model"},
+             {"key": "ASSISTANT_BASE_URL", "label": "API 地址", "type": "url"},
+             {"key": "ASSISTANT_API_KEY", "label": "API Key", "type": "secret"},
+             {"key": "ASSISTANT_TEMPERATURE", "label": "温度（0-2）", "type": "float", "min": 0, "max": 2},
+             {"key": "ASSISTANT_MAX_TOKEN", "label": "单次最大输出", "type": "int", "min": 1, "max": 8192},
+             {"key": "USE_ASSISTANT_FOR_MEMORY_SUMMARY", "label": "记忆整理交给辅助模型", "type": "bool"},
+         ]},
+        {"id": "vision", "title": "图片 / 表情识别模型", "hint": "需要能看图的多模态模型",
+         "primary": "ENABLE_IMAGE_RECOGNITION",
+         "fields": [
+             {"key": "ENABLE_IMAGE_RECOGNITION", "label": "识别图片", "type": "bool"},
+             {"key": "ENABLE_EMOJI_RECOGNITION", "label": "识别表情包", "type": "bool"},
+             {"key": "MOONSHOT_MODEL", "label": "模型名", "type": "model"},
+             {"key": "MOONSHOT_BASE_URL", "label": "API 地址", "type": "url"},
+             {"key": "MOONSHOT_API_KEY", "label": "API Key", "type": "secret"},
+             {"key": "MOONSHOT_TEMPERATURE", "label": "温度（0-2）", "type": "float", "min": 0, "max": 2},
+             {"key": "ENABLE_URL_FETCHING", "label": "抓取消息里的链接内容", "type": "bool"},
+         ]},
+        {"id": "online", "title": "联网搜索", "hint": "本机直接抓 Bing 结果和网页正文，不需要 API Key",
+         "primary": "ENABLE_ONLINE_API",
+         "fields": [
+             {"key": "ENABLE_ONLINE_API", "label": "启用联网搜索", "type": "bool"},
+             {"key": "WEB_SEARCH_RESULT_COUNT", "label": "搜索结果条数（1-10）", "type": "int", "min": 1, "max": 10},
+             {"key": "WEB_FETCH_PAGE_COUNT", "label": "抓取正文的条数（0 = 只用摘要）", "type": "int", "min": 0, "max": 5},
+             {"key": "SEARCH_DETECTION_PROMPT", "label": "何时该联网（判断提示词）", "type": "text"},
+             {"key": "ONLINE_FIXED_PROMPT", "label": "追加到搜索词的内容", "type": "text"},
+         ]},
+        {"id": "online_forum", "title": "论坛热点检索模型",
+         "hint": "只有角色论坛的「热点开场」用这个模型；机器人本体联网走上面的本机抓取，不经过这里",
+         "fields": [
+             {"key": "ONLINE_MODEL", "label": "模型名", "type": "model"},
+             {"key": "ONLINE_BASE_URL", "label": "API 地址", "type": "url"},
+             {"key": "ONLINE_API_KEY", "label": "API Key", "type": "secret"},
+             {"key": "ONLINE_API_TEMPERATURE", "label": "温度（0-2）", "type": "float", "min": 0, "max": 2},
+             {"key": "ONLINE_API_MAX_TOKEN", "label": "单次最大输出", "type": "int", "min": 1, "max": 8192},
+         ]},
+        {"id": "forum", "title": "论坛 NPC 模型", "hint": "角色论坛发帖与 NPC 互动用；关闭则沿用 Chat 模型",
+         "primary": "ENABLE_FORUM_CUSTOM_MODEL",
+         "fields": [
+             {"key": "ENABLE_FORUM_CUSTOM_MODEL", "label": "论坛用独立模型", "type": "bool"},
+             {"key": "FORUM_MODEL", "label": "模型名", "type": "model"},
+             {"key": "FORUM_BASE_URL", "label": "API 地址", "type": "url"},
+             {"key": "FORUM_API_KEY", "label": "API Key", "type": "secret"},
+             {"key": "FORUM_TEMPERATURE", "label": "温度（0-2）", "type": "float", "min": 0, "max": 2},
+             {"key": "FORUM_MAX_TOKEN", "label": "单次最大输出", "type": "int", "min": 1, "max": 8192},
+         ]},
+    ]
 
-    @app.route("/assistant/api/settings", methods=["POST"])
+    @app.route("/assistant/api/models")
     @login_required
-    def api_settings_save():
+    def api_models():
+        cfg = _cfg()
+        slots = []
+        for slot in MODEL_SLOTS:
+            fields = [{**f, "value": _mask_secret(cfg.get(f["key"])) if f["type"] == "secret"
+                       else cfg.get(f["key"])} for f in slot["fields"]]
+            slots.append({"id": slot["id"], "title": slot["title"], "hint": slot.get("hint", ""),
+                          "primary": slot.get("primary", ""), "fields": fields})
+        return _ok(slots=slots, providers=PROVIDERS, bot=_bot_state())
+
+    @app.route("/assistant/api/models", methods=["POST"])
+    @login_required
+    def api_models_save():
         values = _body().get("values") or {}
+        schema = {f["key"]: f for s in MODEL_SLOTS for f in s["fields"]}
         new = {}
-        for f in settings_fields:
-            key = f["key"]
-            if key not in values:
-                continue
-            val = values[key]
-            if f["type"] == "secret":
-                if _is_masked(val):
-                    continue
-                val = str(val).strip()
-            elif f["type"] == "bool":
-                val = bool(val)
-            elif f["type"] == "number":
-                try:
-                    val = int(val)
-                except (TypeError, ValueError):
-                    try:
-                        val = float(val)
-                    except (TypeError, ValueError):
-                        return _err(f"{f['label']} 必须是数字")
-            elif f["type"] == "list":
-                if isinstance(val, str):
-                    val = [v.strip() for v in val.replace("，", ",").split(",") if v.strip()]
-                else:
-                    val = [str(v) for v in (val or [])]
-            new[key] = val
+        for key, raw in values.items():
+            f = schema.get(key)
+            if f is None:
+                return _err(f"不允许从这里写入的配置项：{key}")
+            val, err = _coerce_field(f, raw)
+            if err:
+                return _err(err)
+            if val is not None:
+                new[key] = val
         if not new:
             return _err("没有需要保存的改动")
+        # update_config 只改写 config.py 里已存在的行，键不在文件里会静默丢失
+        cfg = _cfg()
+        missing = [k for k in new if k not in cfg]
+        if missing:
+            return _err("config.py 里缺少这些配置项，无法写入：" + "、".join(missing), 500)
         try:
             _ce().update_config(new)
         except Exception as e:
             return _err(f"写入配置失败：{e}", 500)
-        return _ok(updated=sorted(new))
+        return _ok(updated=sorted(new), bot=_bot_state(), need_restart=True)
+
+    @app.route("/assistant/api/models/probe", methods=["POST"])
+    @login_required
+    def api_models_probe():
+        b = _body()
+        url = str(b.get("url") or "").strip().rstrip("/")
+        key = str(b.get("key") or "").strip()
+        if _is_masked(key):
+            key = str(_cfg().get(str(b.get("key_from") or "")) or "")
+        if not url.startswith(("http://", "https://")):
+            return _err("先填一个 http(s):// 开头的 API 地址")
+        try:
+            import requests
+
+            headers = {"Accept": "application/json"}
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
+            r = requests.get(f"{url}/models", headers=headers, timeout=8)
+        except Exception as e:
+            return _err(f"连不上这个地址：{type(e).__name__}")
+        if r.status_code != 200:
+            return _err(f"接口返回 {r.status_code}：{r.text[:150]}")
+        try:
+            data = r.json()
+        except Exception:
+            return _err("接口没返回 JSON，模型名手填即可")
+        rows = data.get("data") if isinstance(data, dict) else None
+        ids = sorted({str(x.get("id")) for x in (rows or []) if isinstance(x, dict) and x.get("id")})
+        if not ids:
+            return _err("接口没有给出模型列表，模型名手填即可")
+        return _ok(models=ids)
+
+    @app.route("/assistant/api/models/search_test", methods=["POST"])
+    @login_required
+    def api_models_search_test():
+        """试搜：按当前 config.py 的条数设置抓一次，看机器人实际能拿到的参考资料。"""
+        q = str(_body().get("query") or "").strip()
+        if not q:
+            return _err("先输入一个要搜的问题")
+        try:
+            import websearch
+
+            cfg = _cfg()
+            material = websearch.build_online_material(
+                q, cfg.get("WEB_SEARCH_RESULT_COUNT", 6), cfg.get("WEB_FETCH_PAGE_COUNT", 2))
+        except Exception as e:
+            return _err(f"抓取失败：{type(e).__name__}: {str(e)[:120]}")
+        if not material:
+            return _err("一个结果都没抓到，换个说法再试")
+        return _ok(material=material[:4000], length=len(material))
+
+    # ------------------------------------------------------------ 配置页（写 config.py）
+
+    def _coerce_field(f: dict, raw):
+        """按字段类型校验并转换；返回 (值, 错误信息)，掩码 Key 返回 (None, "") 表示不改动。"""
+        t = f["type"]
+        if t == "secret":
+            if _is_masked(raw):
+                return None, ""
+            val = str(raw or "").strip()
+            return (val, "") if val else (None, f"{f['label']}不能为空")
+        if t == "bool":
+            return bool(raw), ""
+        if t in ("int", "float"):
+            try:
+                val = int(raw) if t == "int" else float(raw)
+            except (TypeError, ValueError):
+                return None, f"{f['label']}必须是数字"
+            lo, hi = f.get("min"), f.get("max")
+            if (lo is not None and val < lo) or (hi is not None and val > hi):
+                return None, f"{f['label']}需要在 {lo}-{hi} 之间"
+            return val, ""
+        if t == "url":
+            val = str(raw or "").strip().rstrip("/")
+            if not val.startswith(("http://", "https://")):
+                return None, f"{f['label']}要以 http:// 或 https:// 开头"
+            return val, ""
+        if t == "list":
+            if isinstance(raw, str):
+                parts = re.split(r"[,，\s]+", raw.strip())
+            else:
+                parts = [str(v) for v in (raw or [])]
+            return [p.strip() for p in parts if p and p.strip()], ""
+        if t == "time":
+            val = str(raw or "").strip()
+            if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", val):
+                return None, f"{f['label']}要写成 HH:MM"
+            return val, ""
+        if t == "choice":
+            val = str(raw or "").strip()
+            if val not in [str(o) for o in f.get("options", [])]:
+                return None, f"{f['label']}只能从给定选项里选"
+            return val, ""
+        val = str(raw or "").strip()
+        if t in ("model", "text_required") and not val:
+            return None, f"{f['label']}不能为空"
+        return val, ""
+
+    CONFIG_PAGES = {
+        "reply": {
+            "title": "回复行为",
+            "groups": [
+                {"id": "group", "title": "群聊触发", "hint": "群里什么情况下才开口", "fields": [
+                    {"key": "ACCEPT_ALL_GROUP_CHAT_MESSAGES", "label": "接收所有群的消息", "type": "bool",
+                     "hint": "关掉后只有「通讯管理」里勾选的群才会被处理"},
+                    {"key": "ENABLE_GROUP_AT_REPLY", "label": "被 @ 时回复", "type": "bool"},
+                    {"key": "ENABLE_GROUP_KEYWORD_REPLY", "label": "命中关键词时回复", "type": "bool"},
+                    {"key": "GROUP_KEYWORD_LIST", "label": "关键词", "type": "list",
+                     "hint": "逗号分隔，命中任意一个即触发"},
+                    {"key": "GROUP_KEYWORD_REPLY_IGNORE_PROBABILITY", "label": "命中关键词必回（跳过概率）", "type": "bool"},
+                    {"key": "GROUP_CHAT_RESPONSE_PROBABILITY", "label": "触发后的回复概率（%）", "type": "int",
+                     "min": 0, "max": 100, "hint": "100 = 每次触发都回"},
+                ]},
+                {"id": "typing", "title": "回复节奏", "hint": "模拟真人打字，也决定连续消息怎么合并", "fields": [
+                    {"key": "QUEUE_WAITING_TIME", "label": "连续消息合并等待（秒）", "type": "int", "min": 0, "max": 120},
+                    {"key": "AVERAGE_TYPING_SPEED", "label": "打字基准速度（秒/字）", "type": "float", "min": 0, "max": 3},
+                    {"key": "RANDOM_TYPING_SPEED_MIN", "label": "随机抖动下限（秒/字）", "type": "float", "min": 0, "max": 3},
+                    {"key": "RANDOM_TYPING_SPEED_MAX", "label": "随机抖动上限（秒/字）", "type": "float", "min": 0, "max": 3},
+                    {"key": "SEPARATE_ROW_SYMBOLS", "label": "长回复拆成多条发送", "type": "bool"},
+                ]},
+                {"id": "emoji", "title": "表情包", "fields": [
+                    {"key": "ENABLE_EMOJI_SENDING", "label": "回复时附带表情包", "type": "bool"},
+                    {"key": "EMOJI_SENDING_PROBABILITY", "label": "发图概率（%）", "type": "int", "min": 0, "max": 100},
+                    {"key": "EMOJI_DIR", "label": "表情包目录", "type": "text", "hint": "相对程序根目录"},
+                ]},
+                {"id": "auto", "title": "主动消息", "hint": "机器人隔一段时间主动找你说话", "fields": [
+                    {"key": "ENABLE_AUTO_MESSAGE", "label": "启用主动消息", "type": "bool"},
+                    {"key": "AUTO_MESSAGE", "label": "主动开场提示词", "type": "textarea"},
+                    {"key": "MIN_COUNTDOWN_HOURS", "label": "最短间隔（小时）", "type": "float", "min": 0.1, "max": 72},
+                    {"key": "MAX_COUNTDOWN_HOURS", "label": "最长间隔（小时）", "type": "float", "min": 0.1, "max": 168},
+                    {"key": "IGNORE_GROUP_CHAT_FOR_AUTO_MESSAGE", "label": "不对群发主动消息", "type": "bool"},
+                    {"key": "QUIET_TIME_START", "label": "免打扰开始", "type": "time"},
+                    {"key": "QUIET_TIME_END", "label": "免打扰结束", "type": "time"},
+                ]},
+                {"id": "safety", "title": "敏感内容", "fields": [
+                    {"key": "ENABLE_SENSITIVE_CONTENT_CLEARING", "label": "遇到敏感词时清空上下文与临时记忆", "type": "bool"},
+                ]},
+            ],
+        },
+        "memory": {
+            "title": "记忆",
+            "groups": [
+                {"id": "core", "title": "长期记忆", "hint": "机器人记住你是谁、聊过什么", "fields": [
+                    {"key": "ENABLE_MEMORY", "label": "启用记忆", "type": "bool"},
+                    {"key": "MAX_MEMORY_NUMBER", "label": "每人最多保留条数", "type": "int", "min": 1, "max": 500},
+                    {"key": "UPLOAD_MEMORY_TO_AI", "label": "每次对话都带上记忆", "type": "bool"},
+                    {"key": "SAVE_MEMORY_TO_SEPARATE_FILE", "label": "记忆存成独立 JSON", "type": "bool",
+                     "hint": "关掉则写进人设 Prompt 文件"},
+                    {"key": "CORE_MEMORY_DIR", "label": "核心记忆目录", "type": "text"},
+                ]},
+                {"id": "ctx", "title": "临时上下文", "hint": "近期对话原文，按轮数滚动丢弃（上下文轮数在「模型与 API」里改）", "fields": [
+                    {"key": "MAX_MESSAGE_LOG_ENTRIES", "label": "临时日志保留条数", "type": "int", "min": 1, "max": 500},
+                    {"key": "MEMORY_TEMP_DIR", "label": "临时记忆目录", "type": "text"},
+                ]},
+                {"id": "fetch", "title": "读聊天记录", "hint": "把微信本地记录喂给模型做背景", "fields": [
+                    {"key": "ENABLE_CONTEXT_FETCH", "label": "按需读取聊天上下文", "type": "bool",
+                     "hint": "每条消息多一次模型判断，默认关"},
+                    {"key": "CONTEXT_MESSAGE_LIMIT", "label": "每次读取最近多少条", "type": "int", "min": 1, "max": 500},
+                    {"key": "CONTEXT_MAX_CHARS", "label": "注入背景的字数上限", "type": "int", "min": 200, "max": 20000},
+                ]},
+                {"id": "style", "title": "说话风格档案", "hint": "「模仿我」：从聊天记录提炼口吻", "fields": [
+                    {"key": "HISTORY_READ_LIMIT", "label": "生成档案时读取条数", "type": "int", "min": 5, "max": 500},
+                    {"key": "HISTORY_PROFILE_MODEL", "label": "档案生成模型", "type": "text",
+                     "hint": "留空 = 用 Chat 模型；地址和 Key 沿用 Chat 那一套"},
+                    {"key": "HISTORY_PROFILE_MAX_CHARS", "label": "档案字数上限", "type": "int", "min": 500, "max": 20000},
+                    {"key": "HISTORY_PROFILE_DIR", "label": "档案目录", "type": "text"},
+                ]},
+            ],
+        },
+        "system": {
+            "title": "系统配置",
+            "groups": [
+                {"id": "command", "title": "文字指令与网络", "fields": [
+                    {"key": "ENABLE_TEXT_COMMANDS", "label": "启用 / 开头的微信文字指令", "type": "bool"},
+                    {"key": "REQUESTS_TIMEOUT", "label": "网络请求超时（秒）", "type": "int", "min": 1, "max": 120},
+                    {"key": "MAX_WEB_CONTENT_LENGTH", "label": "网页正文截断（字）", "type": "int", "min": 200, "max": 20000},
+                    {"key": "REQUESTS_USER_AGENT", "label": "抓取用的 User-Agent", "type": "text"},
+                ]},
+                {"id": "remind", "title": "提醒", "fields": [
+                    {"key": "ENABLE_REMINDERS", "label": "启用提醒", "type": "bool"},
+                    {"key": "ALLOW_REMINDERS_IN_QUIET_TIME", "label": "免打扰时间内也发提醒", "type": "bool"},
+                ]},
+                {"id": "recall", "title": "防撤回", "hint": "只读微信本地库，把消息镜像到自己的目录", "fields": [
+                    {"key": "ENABLE_RECALL_GUARD", "label": "启用防撤回", "type": "bool"},
+                    {"key": "RECALL_BACKFILL", "label": "启动时补录历史条数", "type": "int", "min": 0, "max": 500,
+                     "hint": "0 = 不补"},
+                    {"key": "RECALL_SCAN_INTERVAL", "label": "撤回轮询间隔（秒）", "type": "float", "min": 0.5, "max": 60},
+                    {"key": "RECALL_SCAN_LIMIT", "label": "每轮重读消息条数", "type": "int", "min": 5, "max": 200},
+                    {"key": "ENABLE_RECALL_NOTICE", "label": "发现撤回后主动发消息提醒", "type": "bool",
+                     "hint": "会替机器人主动发消息，默认关"},
+                ]},
+                {"id": "moments", "title": "朋友圈", "fields": [
+                    {"key": "ENABLE_MOMENTS_COMMAND", "label": "启用 /朋友圈 指令", "type": "bool"},
+                    {"key": "MOMENTS_QUERY_LIMIT", "label": "默认返回条数", "type": "int", "min": 1, "max": 50},
+                    {"key": "ENABLE_MOMENTS_INTERACTIONS", "label": "启用 /朋友圈互动（谁赞了评论了）", "type": "bool"},
+                    {"key": "ENABLE_MOMENTS_WATCH", "label": "监听监听对象的新动态", "type": "bool"},
+                    {"key": "MOMENTS_WATCH_INTERVAL", "label": "监听轮询间隔（秒）", "type": "int", "min": 30, "max": 3600},
+                ]},
+                {"id": "login", "title": "登录与端口", "hint": "改这里要重启 WebUI 才生效", "webui_restart": True, "fields": [
+                    {"key": "ENABLE_LOGIN_PASSWORD", "label": "给配置页加登录密码", "type": "bool"},
+                    {"key": "LOGIN_PASSWORD", "label": "登录密码", "type": "secret"},
+                    {"key": "PORT", "label": "WebUI 端口", "type": "int", "min": 1, "max": 65535},
+                ]},
+            ],
+        },
+    }
+
+    @app.route("/assistant/api/config/<page>")
+    @login_required
+    def api_config_page(page):
+        spec = CONFIG_PAGES.get(page)
+        if spec is None:
+            return _err("没有这个配置页", 404)
+        cfg = _cfg()
+        groups = []
+        for g in spec["groups"]:
+            fields = [{**f, "value": _mask_secret(cfg.get(f["key"])) if f["type"] == "secret"
+                       else cfg.get(f["key"])} for f in g["fields"]]
+            groups.append({**g, "fields": fields})
+        return _ok(page=page, title=spec["title"], groups=groups, bot=_bot_state())
+
+    @app.route("/assistant/api/config/<page>", methods=["POST"])
+    @login_required
+    def api_config_page_save(page):
+        spec = CONFIG_PAGES.get(page)
+        if spec is None:
+            return _err("没有这个配置页", 404)
+        schema = {f["key"]: f for g in spec["groups"] for f in g["fields"]}
+        values = _body().get("values") or {}
+        new = {}
+        for key, raw in values.items():
+            f = schema.get(key)
+            if f is None:
+                return _err(f"不允许从这里写入的配置项：{key}")
+            val, err = _coerce_field(f, raw)
+            if err:
+                return _err(err)
+            if val is None:
+                continue
+            new[key] = val
+        if not new:
+            return _err("没有需要保存的改动")
+        cfg = _cfg()
+        missing = [k for k in new if k not in cfg]
+        if missing:
+            return _err("config.py 里缺少这些配置项，无法写入：" + "、".join(missing), 500)
+        try:
+            _ce().update_config(new)
+        except Exception as e:
+            return _err(f"写入配置失败：{e}", 500)
+        webui = any(k in {"PORT", "LOGIN_PASSWORD", "ENABLE_LOGIN_PASSWORD"} for k in new)
+        return _ok(updated=sorted(new), bot=_bot_state(), need_restart=True, need_webui_restart=webui)
+
+    # ------------------------------------------------------------ 应用设置
+
+    # 配置项已拆到「模型与 API / 回复行为 / 记忆 / 系统配置」四个页面，这里只留清空数据。
+
 
     @app.route("/assistant/api/settings/clear", methods=["POST"])
     @login_required
@@ -1014,6 +1468,171 @@ def register_assistant_routes(app):
         store.set_setting("read_marks", {})
         store.set_setting("seeded_chat_contexts", int(time.time()))
         return _ok()
+
+    # ------------------------------------------------------------ 记忆数据（文件）
+
+    @app.route("/assistant/api/memory/contexts")
+    @login_required
+    def api_mem_contexts():
+        import memory_files
+
+        return _ok(users=memory_files.context_users(), bot=_bot_state())
+
+    @app.route("/assistant/api/memory/contexts/<user>")
+    @login_required
+    def api_mem_context_get(user):
+        import memory_files
+
+        msgs = memory_files.get_context(user)
+        if msgs is None:
+            return _err("这个用户还没有上下文记录", 404)
+        return _ok(user=user, messages=msgs, stamp=memory_files.now_stamp())
+
+    @app.route("/assistant/api/memory/contexts/<user>", methods=["POST"])
+    @login_required
+    def api_mem_context_save(user):
+        import memory_files
+
+        msgs = _body().get("messages")
+        if not isinstance(msgs, list):
+            return _err("messages 必须是数组")
+        n = memory_files.save_context(user, msgs)
+        return _ok(user=user, count=n)
+
+    @app.route("/assistant/api/memory/contexts/<user>/clear", methods=["POST"])
+    @login_required
+    def api_mem_context_clear(user):
+        import memory_files
+
+        if not memory_files.clear_context(user):
+            return _err("没有找到这个用户的上下文", 404)
+        return _ok(user=user)
+
+    @app.route("/assistant/api/memory/core")
+    @login_required
+    def api_mem_core():
+        import memory_files
+
+        return _ok(files=memory_files.core_files(), stamp=memory_files.now_stamp())
+
+    @app.route("/assistant/api/memory/core/<filename>")
+    @login_required
+    def api_mem_core_get(filename):
+        import memory_files
+
+        rows = memory_files.get_core(filename)
+        if rows is None:
+            return _err("记忆文件不存在", 404)
+        return _ok(filename=filename, memories=rows, stamp=memory_files.now_stamp())
+
+    @app.route("/assistant/api/memory/core/<filename>", methods=["POST"])
+    @login_required
+    def api_mem_core_save(filename):
+        import memory_files
+
+        rows = _body().get("memories")
+        if not isinstance(rows, list):
+            return _err("memories 必须是数组")
+        n = memory_files.save_core(filename, rows)
+        return _ok(filename=filename, count=n)
+
+    @app.route("/assistant/api/memory/core/<filename>/delete", methods=["POST"])
+    @login_required
+    def api_mem_core_delete(filename):
+        import memory_files
+
+        if not memory_files.delete_core(filename):
+            return _err("记忆文件不存在", 404)
+        return _ok(filename=filename)
+
+    # ------------------------------------------------------------ 防撤回记录
+
+    @app.route("/assistant/api/recall")
+    @login_required
+    def api_recall():
+        import memory_files
+
+        try:
+            limit = max(1, min(200, int(request.args.get("limit") or 50)))
+        except (TypeError, ValueError):
+            limit = 50
+        events = memory_files.recall_events(limit, store.wxid_names())
+        marked = 0
+        for ev in events:
+            try:
+                marked += store.mark_recalled(ev["chat"], ev["content"])
+            except Exception:
+                pass
+        return _ok(events=events, marked=marked,
+                   enabled=bool(_cfg().get("ENABLE_RECALL_GUARD")),
+                   db=memory_files.recall_dir())
+
+    # ---------------------------------------------------- config.py 导出 / 导入
+
+    @app.route("/assistant/api/config/export")
+    @login_required
+    def api_config_export():
+        from flask import Response
+
+        path = BASE_DIR / "config.py"
+        if not path.exists():
+            return _err("找不到 config.py", 404)
+        name = "config-%s.py" % time.strftime("%Y%m%d-%H%M")
+        return Response(
+            path.read_text(encoding="utf-8", errors="replace"),
+            mimetype="text/plain; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="%s"' % name},
+        )
+
+    @app.route("/assistant/api/config/import", methods=["POST"])
+    @login_required
+    def api_config_import():
+        text = str(_body().get("text") or "")
+        if len(text.strip()) < 20:
+            return _err("请选择之前导出的 config.py，或把内容粘贴进来")
+        try:
+            tree = ast.parse(text)
+        except SyntaxError as e:
+            return _err("这不是一份合法的 Python 配置（第 %s 行：%s）" % (e.lineno, e.msg))
+        want = {}
+        for node in tree.body:
+            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+                continue
+            target = node.targets[0]
+            if not isinstance(target, ast.Name):
+                continue
+            try:
+                want[target.id] = ast.literal_eval(node.value)
+            except (ValueError, SyntaxError):
+                continue
+        if not want:
+            return _err("文件里没有读到任何配置项")
+        current = _cfg()
+        picked = {k: v for k, v in want.items() if k in current and k != "LISTEN_LIST"}
+        skipped = [k for k in want if k not in picked]
+        if not picked:
+            return _err("这份配置里没有当前程序认识的参数")
+        try:
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            backup_dir = BASE_DIR / "数据备份" / (stamp + "_导入配置备份")
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(BASE_DIR / "config.py", backup_dir / "config.py")
+            _ce().update_config(picked)
+        except Exception as e:
+            return _err("写入失败：%s" % str(e)[:180])
+        return _ok(applied=len(picked), skipped=skipped, bot=_bot_state(), need_restart=True)
+
+
+def _light_msg(row: dict) -> dict:
+    """列表接口只回气泡需要的字段；原始 XML / 数据库快照留给详情接口，否则一次轮询几十 MB。"""
+    out = dict(row)
+    out["has_xml"] = bool(out.pop("xml", ""))
+    out.pop("payload", None)
+    try:
+        out["media_meta"] = json.loads(out.get("media_meta") or "{}")
+    except (TypeError, ValueError):
+        out["media_meta"] = {}
+    return out
 
 
 def _safe_name(name: str) -> bool:

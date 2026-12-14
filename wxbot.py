@@ -1007,9 +1007,28 @@ def find_listen_alias(listen, uname):
     return None
 
 
+# ---- UI 操作卡死检测 ----
+# UIA 的 COM 调用（如 SetFocus）可能无限期阻塞且持有全局 UI 锁，届时整个收发管线停摆。
+# 发送前后在这里打点，bot.py 的看门狗线程读取 ui_op_state() 判断超时后自杀重启。
+_ui_op = {"desc": "", "ts": 0.0}
+
+
+def ui_op_state():
+    """返回 {"desc": 当前 UI 操作, "ts": 开始时间戳}；ts=0 表示没有进行中的 UI 操作。"""
+    return dict(_ui_op)
+
+
+def _ui_mark(desc):
+    _ui_op["desc"] = desc
+    _ui_op["ts"] = time.time()
+
+
+def _ui_clear():
+    _ui_op["ts"] = 0.0
+
+
 class WeChat(_BaseWeChat):
     """兼容层主类：在 wechatauto.wx.WeChat 之上补齐 bot 需要的接口。"""
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._media = MediaDownloader(self._db)
@@ -1124,16 +1143,24 @@ class WeChat(_BaseWeChat):
         return who
 
     def SendMsg(self, msg, who=None, **kwargs):
-        return super().SendMsg(msg, who=self._display_name(who), **kwargs)
+        _ui_mark(f"SendMsg→{who}")
+        try:
+            return super().SendMsg(msg, who=self._display_name(who), **kwargs)
+        finally:
+            _ui_clear()
 
     def SendFiles(self, filepath, who=None, **kwargs):
         who = self._display_name(who)
-        if isinstance(filepath, str) and filepath.lower().endswith(_IMG_EXTS):
-            try:
-                return self._gui.send_image(filepath, who)
-            except Exception as e:
-                log.warning("send_image 失败，回退为文件发送: %s", e)
-        return super().SendFiles(filepath, who=who, **kwargs)
+        _ui_mark(f"SendFiles→{who}")
+        try:
+            if isinstance(filepath, str) and filepath.lower().endswith(_IMG_EXTS):
+                try:
+                    return self._gui.send_image(filepath, who)
+                except Exception as e:
+                    log.warning("send_image 失败，回退为文件发送: %s", e)
+            return super().SendFiles(filepath, who=who, **kwargs)
+        finally:
+            _ui_clear()
 
     # ----------------------------------------------------------- 会话/窗口
 

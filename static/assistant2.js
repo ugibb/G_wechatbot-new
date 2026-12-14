@@ -6,16 +6,28 @@
 
   /* ---------------- 人设管理 ---------------- */
   A.pages.personas = {
-    files: [], listen: [], current: '',
+    files: [], listen: [], current: '', tab: 'prompt',
     async load(arg) {
       const d = await A.api('/assistant/api/personas');
       this.files = d.files || [];
       this.listen = d.listen || [];
       if (arg && arg.name) this.current = arg.name;
+      if (arg && arg.tab) this.tab = arg.tab;
       if (!this.current && this.files.length) this.current = this.files[0].name;
+      this.showTab(this.tab);
       this.renderList();
       this.renderListen();
       if (this.current) await this.loadFile(this.current);
+    },
+    showTab(name) {
+      this.tab = name === 'listen' ? 'listen' : 'prompt';
+      const self = this;
+      document.querySelectorAll('#persona-tabs .tab').forEach(function (t) {
+        t.classList.toggle('active', t.dataset.ptab === self.tab);
+      });
+      document.getElementById('persona-pane-prompt').style.display = self.tab === 'prompt' ? '' : 'none';
+      document.getElementById('persona-pane-listen').style.display = self.tab === 'listen' ? '' : 'none';
+      document.getElementById('persona-actions').style.display = self.tab === 'prompt' ? '' : 'none';
     },
     renderList() {
       const box = document.getElementById('persona-list');
@@ -46,6 +58,14 @@
       document.getElementById('persona-meta').textContent =
         d.content.length + ' 字 · 更新于 ' + A.fmtSmart(d.mtime);
       document.getElementById('persona-editor').value = d.content;
+      const fl = document.getElementById('persona-forum');
+      if (fl) {
+        fl.href = '/forum/' + encodeURIComponent(name);
+        const used = this.listen.some(function (l) { return l.prompt === name; });
+        fl.classList.toggle('is-off', !used);
+        fl.title = used ? '打开这个人设的 AI 角色论坛'
+          : '还没有监听对象用这个人设，论坛会提示「角色不存在」';
+      }
     },
     async save() {
       if (!this.current) { A.toast('请先选择人设', true); return; }
@@ -54,8 +74,105 @@
       A.toast('已保存 ' + this.current + '.md');
       await this.load();
     },
+    genModal() {
+      const self = this;
+      A.modal({
+        title: 'AI 生成人设', wide: true,
+        body: '<div class="form-item"><label>人设名称<span class="req">*</span></label>' +
+          '<input class="input" id="pg-name" value="' + esc(self.current || '') +
+          '" placeholder="例如：插画师小周"><div class="tip">同名文件会被覆盖</div></div>' +
+          '<div class="form-item" style="margin-top:14px"><label>用一句话描述这个角色<span class="req">*</span></label>' +
+          '<textarea class="input" id="pg-idea" rows="3" placeholder="25 岁自由插画师，慢热嘴硬，养了只橘猫，经常赶稿到深夜"></textarea>' +
+          '<div class="tip">用 config.py 里的 MODEL 生成，只写入你保存的这一个文件</div></div>',
+        buttons: [
+          { text: '取消', onClick: A.closeModal },
+          {
+            text: '生成', cls: 'btn-primary', onClick: async function () {
+              const name = document.getElementById('pg-name').value.trim();
+              const idea = document.getElementById('pg-idea').value.trim();
+              if (!name) return A.toast('先给人设起个名字', true);
+              if (idea.length < 4) return A.toast('再具体描述一句这个角色', true);
+              const go = [].filter.call(document.querySelectorAll('#modal button'),
+                function (x) { return x.textContent.trim() === '生成'; })[0];
+              go.disabled = true;
+              go.textContent = '正在生成…';
+              try {
+                const d = await A.api('/assistant/api/personas/generate', { method: 'POST', body: { idea: idea } });
+                self.genDraft(name, d.text, idea);
+              } catch (err) {
+                A.toast(err.message, true);
+                go.disabled = false;
+                go.textContent = '生成';
+              }
+            }
+          }
+        ]
+      });
+    },
+    genDraft(name, text, idea) {
+      const self = this;
+      A.modal({
+        title: 'AI 生成人设 · ' + name, wide: true,
+        body: '<div class="small muted" style="margin-bottom:8px">下面是生成的草稿，可以直接改；「换一版」按同一句描述重新生成。</div>' +
+          '<textarea class="input" id="pg-draft" rows="16">' + esc(text) + '</textarea>',
+        buttons: [
+          {
+            text: '换一版', onClick: async function () {
+              const again = [].filter.call(document.querySelectorAll('#modal button'),
+                function (x) { return x.textContent.trim() === '换一版'; })[0];
+              if (!again || again.disabled) return;
+              again.disabled = true;
+              again.textContent = '正在生成…';
+              try {
+                const d = await A.api('/assistant/api/personas/generate', { method: 'POST', body: { idea: idea } });
+                document.getElementById('pg-draft').value = d.text;
+              } catch (err) {
+                A.toast(err.message, true);
+              }
+              again.disabled = false;
+              again.textContent = '换一版';
+            }
+          },
+          { text: '取消', onClick: A.closeModal },
+          {
+            text: '保存为人设', cls: 'btn-primary', onClick: async function () {
+              const content = document.getElementById('pg-draft').value.trim();
+              if (!content) return A.toast('内容不能为空', true);
+              try {
+                await A.api('/assistant/api/personas/file', { method: 'POST', body: { name: name, content: content } });
+                A.closeModal();
+                A.toast('已保存 ' + name + '.md');
+                await self.load({ name: name });
+              } catch (err) { A.toast(err.message, true); }
+            }
+          }
+        ]
+      });
+    },
     init() {
       const self = this;
+      document.getElementById('persona-tabs').addEventListener('click', function (e) {
+        const tab = e.target.closest('.tab');
+        if (tab) self.showTab(tab.dataset.ptab);
+      });
+      document.getElementById('persona-gen').addEventListener('click', function () { self.genModal(); });
+      document.getElementById('persona-del').addEventListener('click', function () {
+        const name = self.current;
+        if (!name) return A.toast('请先选择人设', true);
+        const used = (self.listen || []).filter(function (l) { return l.prompt === name; });
+        A.confirm('删除人设', '将删除 prompts/' + esc(name) + '.md。' +
+          (used.length ? '<br><br>还有 ' + used.length + ' 个监听对象在用这个人设：' +
+            used.map(function (l) { return esc(l.chat_name); }).join('、') +
+            '<br>删掉之后他们的回复风格会回落到默认设定。' : '') +
+          '<br><br>文件无法恢复。', '删除', async function () {
+            try {
+              await A.api('/assistant/api/personas/file/delete', { method: 'POST', body: { name: name } });
+              A.toast('已删除 ' + name + '.md');
+              self.current = '';
+              await self.load();
+            } catch (err) { A.toast(err.message, true); }
+          });
+      });
       document.getElementById('persona-list').addEventListener('click', function (e) {
         const item = e.target.closest('.chat-item');
         if (item) self.loadFile(item.dataset.name).catch(function (err) { A.toast(err.message, true); });
@@ -68,7 +185,7 @@
           title: '新建人设', narrow: true,
           body: '<div class="form-item"><label>人设名称<span class="req">*</span></label>' +
             '<input class="input" id="np-name" placeholder="例如：客服小助手"><div class="tip">会在 prompts 目录下创建同名 .md 文件</div></div>' +
-            '<div class="form-item" style="margin-top:14px"><label>初始内容</label>' +
+            '<div class="form-item" style="margin-top:14px"><label>初始内容<span class="req">*</span></label>' +
             '<textarea class="input" id="np-body" rows="6" placeholder="描述这个角色的身份、语气、边界…"></textarea></div>',
           buttons: [
             { text: '取消', onClick: A.closeModal },
@@ -126,7 +243,7 @@
               try {
                 await A.api('/assistant/api/personas/listen', { method: 'POST', body: { chat_name: c, prompt: p } });
                 A.closeModal();
-                A.toast('已保存，机器人会自动开始监听');
+                A.toast(chat ? '人设已更新，机器人会在 1 分钟内切换' : '已保存，机器人会自动开始监听');
                 await self.load();
               } catch (err) { A.toast(err.message, true); }
             }
@@ -279,10 +396,15 @@
         }).join('');
       }
       const core = d.core || [];
+      const shortStamp = function (s) {
+        const parts = String(s || '').trim().split(/\s+/);
+        return parts.length >= 3 ? parts[0] + ' ' + parts[parts.length - 1] : String(s || '');
+      };
       document.getElementById('core-list').innerHTML = core.length
         ? core.map(function (c) {
-          return '<div class="kv-row"><span class="k">' + esc(c.chat_name) + '</span>' +
-            '<span class="v">' + A.num(c.count) + ' 条' + (c.latest ? ' · 最近 ' + esc(c.latest) : '') + '</span></div>';
+          return '<div class="kv-row"><span class="k" title="' + esc(c.chat_name) + '">' + esc(c.chat_name) + '</span>' +
+            '<span class="v nowrap">' + A.num(c.count) + ' 条' +
+            (c.latest ? ' · 最近 ' + esc(shortStamp(c.latest)) : '') + '</span></div>';
         }).join('')
         : A.empty('还没有核心记忆');
       const tasks = d.tasks || [];
@@ -435,14 +557,15 @@
       const listen = d.listen || [];
       document.getElementById('account-listen').innerHTML = listen.length
         ? '<div class="chips">' + listen.map(function (n) { return '<span class="tag tag-green">' + esc(n) + '</span>'; }).join('') + '</div>'
-        : A.empty('还没有监听对象', '在「人设管理」里添加');
+        : A.empty('还没有监听对象', '在「人设管理 · 监听列表人设」里添加');
       const items = d.outbox || [];
       document.getElementById('account-outbox').innerHTML = items.length
         ? items.map(function (o) {
           const st = { pending: ['排队中', ''], running: ['执行中', 'tag-blue'], done: ['完成', 'tag-green'], failed: ['失败', 'tag-red'] }[o.status] || [o.status, ''];
-          return '<div class="kv-row"><span class="k">' + esc(o.kind) + (o.chat_name ? ' · ' + esc(o.chat_name) : '') + '</span>' +
-            '<span class="v"><span class="tag ' + st[1] + '">' + st[0] + '</span>' +
-            (o.result ? ' <span class="small muted">' + esc(o.result) + '</span>' : '') + '</span></div>';
+          const title = esc(o.kind) + (o.chat_name ? ' · ' + esc(o.chat_name) : '');
+          return '<div class="oq-row"><div class="oq-head"><span class="oq-kind" title="' + title + '">' + title + '</span>' +
+            '<span class="tag ' + st[1] + '">' + st[0] + '</span></div>' +
+            (o.result ? '<div class="oq-res">' + esc(o.result) + '</div>' : '') + '</div>';
         }).join('')
         : A.empty('队列空闲');
     },
@@ -705,80 +828,332 @@
     }
   };
 
-  /* ---------------- 应用设置 ---------------- */
-  A.pages.settings = {
-    fields: [], original: {},
+  /* ---------------- 记忆页数据面板（临时上下文 + 长期记忆） ---------------- */
+  const memPanel = {
+    users: [], files: [], stamp: '', fileName: '',
     async load() {
-      const d = await A.api('/assistant/api/settings');
-      this.fields = d.fields || [];
-      this.original = {};
-      this.fields.forEach(function (f) { this.original[f.key] = f.value; }, this);
-      const groups = {};
-      this.fields.forEach(function (f) {
-        (groups[f.group] = groups[f.group] || []).push(f);
-      });
-      document.getElementById('settings-groups').innerHTML = Object.keys(groups).map(function (g) {
-        return '<div class="card"><div class="card-head"><div class="card-title">' + esc(g) + '</div></div>' +
-          groups[g].map(function (f) {
-            if (f.type === 'bool') {
-              return '<div class="setting-row"><div class="info"><div class="nm">' + esc(f.label) + '</div>' +
-                '<div class="ds">' + esc(f.key) + '</div></div>' +
-                '<div class="switch' + (f.value ? ' on' : '') + '" data-key="' + esc(f.key) + '"></div></div>';
-            }
-            const type = f.type === 'number' ? 'number' : 'text';
-            const val = f.type === 'list' ? (f.value || []).join('，') : (f.value == null ? '' : f.value);
-            return '<div class="setting-row"><div class="info"><div class="nm">' + esc(f.label) + '</div>' +
-              '<div class="ds">' + esc(f.key) + '</div></div>' +
-              '<input class="input" style="max-width:360px" type="' + type + '" data-key="' + esc(f.key) + '" value="' + esc(val) + '"></div>';
-          }).join('') + '</div>';
+      const r = await Promise.all([
+        A.api('/assistant/api/memory/contexts'),
+        A.api('/assistant/api/memory/core'),
+      ]);
+      this.users = r[0].users || [];
+      this.files = r[1].files || [];
+      this.stamp = r[1].stamp || '';
+      this.render();
+    },
+    render() {
+      const box = document.getElementById('memory-data');
+      if (!box) return;
+      const ctx = this.users.length
+        ? this.users.map(function (u) {
+          return '<div class="mem-row"><div class="info"><div class="nm">' + esc(u.name) + '</div>' +
+            '<div class="ds">' + u.count + ' 条 · 文件更新于 ' + A.fmtTime(u.updated) + '</div></div>' +
+            '<button class="btn btn-sm" data-ctx="' + esc(u.name) + '">编辑</button>' +
+            '<button class="btn btn-sm btn-danger" data-ctxclr="' + esc(u.name) + '">清空</button></div>';
+        }).join('')
+        : A.empty('还没有临时上下文', '机器人开始对话后会自动写入');
+      const core = this.files.length
+        ? this.files.map(function (f) {
+          return '<div class="mem-row"><div class="info"><div class="nm">' + esc(f.user) +
+            (f.persona ? ' <span class="tag">' + esc(f.persona) + '</span>' : '') + '</div>' +
+            '<div class="ds">' + f.count + ' 条记忆 · 更新于 ' + A.fmtTime(f.updated) + '</div></div>' +
+            '<button class="btn btn-sm" data-core="' + esc(f.filename) + '">编辑</button>' +
+            '<button class="btn btn-sm btn-danger" data-coreclr="' + esc(f.filename) + '">删除</button></div>';
+        }).join('')
+        : A.empty('还没有长期记忆', '聊到重要内容时机器人会自动沉淀');
+      box.innerHTML =
+        '<div class="card"><div class="card-head"><div class="card-title">临时上下文</div>' +
+        '<div class="card-sub">chat_contexts.json · 机器人每条消息前重读，改完下一条就生效</div>' +
+        '<button class="btn btn-sm" data-ctxnew>新建</button></div>' + ctx + '</div>' +
+        '<div class="card mt-18"><div class="card-head"><div class="card-title">长期记忆</div>' +
+        '<div class="card-sub">CoreMemory/*.json · 每人设一份，重要度 1-10</div>' +
+        '<button class="btn btn-sm" data-corenew>新建</button></div>' + core + '</div>';
+    },
+    rows(items, kind) {
+      return items.map(function (m) {
+        if (kind === 'ctx') {
+          return '<div class="mem-edit"><select class="input" data-role>' +
+            ['user', 'assistant', 'system'].map(function (r) {
+              return '<option' + (m.role === r ? ' selected' : '') + '>' + r + '</option>';
+            }).join('') + '</select>' +
+            '<textarea class="input" rows="2" data-content>' + esc(m.content || '') + '</textarea>' +
+            '<button class="btn btn-sm" data-del>删</button></div>';
+        }
+        return '<div class="mem-edit three"><input class="input" data-ts value="' + esc(m.timestamp || '') + '">' +
+          '<input class="input cfg-num" data-imp type="number" min="1" max="10" value="' +
+          esc(m.importance == null ? 5 : m.importance) + '">' +
+          '<textarea class="input" rows="2" data-summary>' + esc(m.summary || '') + '</textarea>' +
+          '<button class="btn btn-sm" data-del>删</button></div>';
       }).join('');
     },
-    async save() {
-      const fields = this.fields;
-      const values = {};
-      document.querySelectorAll('#settings-groups [data-key]').forEach(function (el) {
-        const key = el.dataset.key;
-        if (el.classList.contains('switch')) { values[key] = el.classList.contains('on'); return; }
-        values[key] = el.value;
+    collect(kind, root) {
+      const out = [];
+      root.querySelectorAll('.mem-edit').forEach(function (row) {
+        if (kind === 'ctx') {
+          const content = row.querySelector('[data-content]').value.trim();
+          if (!content) return;
+          out.push({ role: row.querySelector('[data-role]').value, content: content });
+        } else {
+          const summary = row.querySelector('[data-summary]').value.trim();
+          const ts = row.querySelector('[data-ts]').value.trim();
+          if (!summary || !ts) return;
+          out.push({ timestamp: ts, summary: summary, importance: Number(row.querySelector('[data-imp]').value) || 5 });
+        }
       });
-      const typeOf = function (k) {
-        const f = fields.find(function (x) { return x.key === k; });
-        return f ? f.type : 'text';
-      };
-      const toList = function (v) {
-        const arr = Array.isArray(v) ? v : String(v == null ? '' : v).replace(/，/g, ',').split(',');
-        return arr.map(function (x) { return String(x).trim(); }).filter(Boolean).join(',');
-      };
-      const changed = {};
-      Object.keys(values).forEach((k) => {
-        const before = this.original[k];
-        const after = values[k];
-        const type = typeOf(k);
-        let same;
-        if (type === 'number') same = Number(before) === Number(after);
-        else if (type === 'bool') same = Boolean(before) === Boolean(after);
-        else if (type === 'list') same = toList(before) === toList(after);
-        else same = String(before == null ? '' : before).trim() === String(after == null ? '' : after).trim();
-        if (!same) changed[k] = after;
+      return out;
+    },
+    bindDel() {
+      document.getElementById('modal-body').addEventListener('click', function (e) {
+        const del = e.target.closest('[data-del]');
+        if (del) del.closest('.mem-edit').remove();
       });
-      if (!Object.keys(changed).length) { A.toast('没有改动需要保存'); return; }
-      const d = await A.api('/assistant/api/settings', { method: 'POST', body: { values: changed } });
-      A.toast('已写入 ' + d.updated.length + ' 项配置，重启机器人生效');
-      await this.load();
+    },
+    openCtx(name) {
+      const self = this;
+      function start(messages) {
+        A.modal({
+          title: '临时上下文 · ' + name, wide: true,
+          body: '<div class="mem-list">' + (messages.length ? self.rows(messages, 'ctx')
+            : '<div class="small muted">还没有内容，点下面的「加一条」。</div>') + '</div>',
+          buttons: [
+            { text: '加一条', onClick: function () {
+                messages.push({ role: messages.length % 2 ? 'assistant' : 'user', content: '' });
+                start(messages);
+              } },
+            { text: '取消', onClick: A.closeModal },
+            { text: '保存', cls: 'btn-primary', onClick: async function () {
+                try {
+                  const rows = self.collect('ctx', document.getElementById('modal-body'));
+                  const d = await A.api('/assistant/api/memory/contexts/' + encodeURIComponent(name),
+                    { method: 'POST', body: { messages: rows } });
+                  A.toast('已写入 ' + d.count + ' 条上下文');
+                  A.closeModal();
+                  await self.load();
+                } catch (err) { A.toast(err.message, true); }
+              } },
+          ],
+        });
+        self.bindDel();
+      }
+      if (name) {
+        A.api('/assistant/api/memory/contexts/' + encodeURIComponent(name))
+          .then(function (d) { start(d.messages || []); })
+          .catch(function (err) { A.toast(err.message, true); });
+      } else {
+        A.api('/assistant/api/personas').then(function (d) {
+          self.pickOne('新建临时上下文', '选一个监听对象',
+            (d.listen || []).map(function (x) { return x.chat_name; }), function (n) {
+              name = n;
+              start([]);
+            });
+        }).catch(function (err) { A.toast(err.message, true); });
+      }
+    },
+    openCore(filename) {
+      const self = this;
+      function start(rows, label) {
+        A.modal({
+          title: '长期记忆 · ' + label, wide: true,
+          body: '<div class="mem-list">' + (rows.length ? self.rows(rows, 'core')
+            : '<div class="small muted">还没有记忆，点下面的「加一条」。</div>') + '</div>',
+          buttons: [
+            { text: '加一条', onClick: function () {
+                rows.push({ timestamp: self.stamp, summary: '', importance: 5 });
+                start(rows, label);
+              } },
+            { text: '取消', onClick: A.closeModal },
+            { text: '保存', cls: 'btn-primary', onClick: async function () {
+                try {
+                  const kept = self.collect('core', document.getElementById('modal-body'));
+                  const d = await A.api('/assistant/api/memory/core/' + encodeURIComponent(self.fileName),
+                    { method: 'POST', body: { memories: kept } });
+                  A.toast('已写入 ' + d.count + ' 条记忆');
+                  A.closeModal();
+                  await self.load();
+                } catch (err) { A.toast(err.message, true); }
+              } },
+          ],
+        });
+        self.bindDel();
+      }
+      if (filename) {
+        this.fileName = filename;
+        const f = this.files.find(function (x) { return x.filename === filename; });
+        A.api('/assistant/api/memory/core/' + encodeURIComponent(filename))
+          .then(function (d) { start(d.memories || [], f ? f.user + ' · ' + f.persona : filename); })
+          .catch(function (err) { A.toast(err.message, true); });
+      } else {
+        A.api('/assistant/api/personas').then((d) => {
+          this.pickOne('新建长期记忆', '选一个监听对象',
+            (d.listen || []).map(function (x) { return x.chat_name; }), (user) => {
+              this.pickOne('新建长期记忆', '这份记忆属于哪个人设',
+                (d.files || []).map(function (x) { return x.name; }), (persona) => {
+                  this.fileName = user + '_' + persona + '_core_memory.json';
+                  start([], user + ' · ' + persona);
+                });
+            });
+        }).catch(function (err) { A.toast(err.message, true); });
+      }
+    },
+    pickOne(title, label, options, cb) {
+      A.modal({
+        title: title, narrow: true,
+        body: '<div class="form-item"><label>' + esc(label) + '</label>' +
+          (options.length ? '<div class="chips">' + options.map(function (n, i) {
+            return '<span class="chip" data-pick="' + i + '">' + esc(n) + '</span>';
+          }).join('') + '</div>' : '') +
+          '<input class="input" id="pick-input" placeholder="也可以直接手填" style="margin-top:10px"></div>',
+        buttons: [
+          { text: '取消', onClick: A.closeModal },
+          { text: '确定', cls: 'btn-primary', onClick: function () {
+              const picked = window.__pickedVal || document.getElementById('pick-input').value.trim();
+              if (!picked) { A.toast('先填一个名字', true); return; }
+              window.__pickedVal = '';
+              A.closeModal();
+              cb(picked);
+            } },
+        ],
+      });
+      document.getElementById('modal-body').addEventListener('click', function (e) {
+        const chip = e.target.closest('[data-pick]');
+        if (!chip) return;
+        window.__pickedVal = options[Number(chip.dataset.pick)];
+        document.querySelectorAll('#modal-body .chip').forEach(function (c) { c.classList.remove('on'); });
+        chip.classList.add('on');
+      });
+    },
+    init(page) {
+      const self = this;
+      document.getElementById('memory-data').addEventListener('click', async function (e) {
+        try {
+          if (e.target.closest('[data-ctxnew]')) { self.openCtx(''); return; }
+          if (e.target.closest('[data-corenew]')) { self.openCore(''); return; }
+          const ctx = e.target.closest('[data-ctx]');
+          if (ctx) { self.openCtx(ctx.dataset.ctx); return; }
+          const clr = e.target.closest('[data-ctxclr]');
+          if (clr) {
+            const who = clr.dataset.ctxclr;
+            A.confirm('清空上下文', '删除「' + esc(who) + '」的全部临时上下文？机器人会重新开始记。', '清空', async function () {
+              try {
+                await A.api('/assistant/api/memory/contexts/' + encodeURIComponent(who) + '/clear', { method: 'POST' });
+                A.toast('已清空');
+                await self.load();
+              } catch (err) { A.toast(err.message, true); }
+            });
+            return;
+          }
+          const core = e.target.closest('[data-core]');
+          if (core) { self.openCore(core.dataset.core); return; }
+          const cd = e.target.closest('[data-coreclr]');
+          if (cd) {
+            const fn = cd.dataset.coreclr;
+            A.confirm('删除记忆文件', '整个文件会被删掉，之后机器人重新沉淀，无法恢复。', '删除', async function () {
+              try {
+                await A.api('/assistant/api/memory/core/' + encodeURIComponent(fn) + '/delete', { method: 'POST' });
+                A.toast('已删除');
+                await self.load();
+              } catch (err) { A.toast(err.message, true); }
+            });
+          }
+        } catch (err) { A.toast(err.message, true); }
+      });
+    },
+  };
+
+  /* ---------------- 撤回记录（只读镜像库） ---------------- */
+  const recallPanel = {
+    stamp(ts) {
+      if (!ts) return '—';
+      const d = new Date(ts * 1000);
+      const p = function (n) { return (n < 10 ? '0' : '') + n; };
+      return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+    },
+    async load() {
+      const box = document.getElementById('recall-box');
+      if (!box) return;
+      let d;
+      try {
+        d = await A.api('/assistant/api/recall?limit=50');
+      } catch (e) {
+        box.innerHTML = '';
+        return;
+      }
+      const rows = d.events || [];
+      box.innerHTML = '<div class="card mt-18">' +
+        '<div class="card-head"><div class="card-title">撤回记录</div>' +
+        '<span class="card-sub">直接读防撤回镜像，机器人拦下来的原文；不在这里改配置</span>' +
+        '<span class="tag ' + (d.enabled ? 'tag-green' : 'tag-orange') + '">' +
+        (d.enabled ? '防撤回已开启' : '防撤回未开启') + '</span>' +
+        '<button class="btn btn-sm" data-rcrefresh>刷新</button></div>' +
+        (rows.length
+          ? '<div class="rc-list">' + rows.map(function (r) {
+            return '<div class="rc-row"><span class="rc-time">' + recallPanel.stamp(r.time) + '</span>' +
+              '<span class="rc-who">' + esc(r.chat) + '</span>' +
+              '<span class="rc-text">' + esc((r.revoker ? r.revoker + ' 撤回了：' : '有人撤回了：') +
+                (r.content || '（原文没救回来）')) + '</span></div>';
+          }).join('') + '</div>'
+          : '<div class="small muted" style="padding:4px 0">' +
+          (d.enabled ? '这段时间没有人撤回消息。' : '开启防撤回并重启机器人后，这里才会出现记录。') +
+          '</div>') +
+        '</div>';
     },
     init() {
-      const self = this;
-      document.getElementById('settings-groups').addEventListener('click', function (e) {
-        const sw = e.target.closest('.switch');
-        if (sw) sw.classList.toggle('on');
+      const box = document.getElementById('recall-box');
+      box.addEventListener('click', function (e) {
+        if (e.target.closest('[data-rcrefresh]')) recallPanel.load();
       });
-      document.getElementById('settings-save').addEventListener('click', function () {
-        self.save().catch(function (err) { A.toast(err.message, true); });
+    },
+  };
+
+  /* ---------------- 配置页（写入 config.py） ---------------- */
+  A.pages.reply = A.configPage('reply', 'reply');
+
+  A.pages.memory = A.configPage('memory', 'memory', {
+    init(page) { memPanel.init(page); },
+    afterLoad() { memPanel.load(); },
+  });
+
+  A.pages.settings = A.configPage('system', 'settings', {
+    init(page) {
+      recallPanel.init();
+      const fileEl = document.getElementById('cfg-import-file');
+      const importBtn = document.getElementById('cfg-import-btn');
+      let picked = null;
+      function resetPick() {
+        picked = null;
+        fileEl.value = '';
+        importBtn.disabled = true;
+        importBtn.textContent = '导入所选文件';
+      }
+      fileEl.addEventListener('change', function () {
+        picked = (fileEl.files && fileEl.files[0]) || null;
+        importBtn.disabled = !picked;
+        importBtn.textContent = picked ? '导入 ' + picked.name : '导入所选文件';
       });
-      document.getElementById('settings-reload').addEventListener('click', function () {
-        self.load().then(function () { A.toast('已重新读取 config.py'); }).catch(function (err) { A.toast(err.message, true); });
+      importBtn.addEventListener('click', async function () {
+        if (!picked) return;
+        let text;
+        try {
+          text = await picked.text();
+        } catch (err) {
+          return A.toast('读不到这个文件', true);
+        }
+        A.confirm('导入配置',
+          '会用「' + esc(picked.name) + '」里当前程序认识的参数覆盖 config.py，改动的内容自动备份到「数据备份」目录。' +
+          '<br><br>导入后必须重启机器人才生效。', '导入', async function () {
+            importBtn.disabled = true;
+            try {
+              const d = await A.api('/assistant/api/config/import', { method: 'POST', body: { text: text } });
+              A.toast('已导入 ' + d.applied + ' 项，重启机器人生效');
+              resetPick();
+              await page.load();
+            } catch (err) {
+              A.toast(err.message, true);
+              importBtn.disabled = false;
+            }
+          });
       });
-      document.getElementById('clear-btn').addEventListener('click', function () {
+      document.getElementById('clear-btn').addEventListener('click', async function () {
         const val = document.getElementById('clear-confirm').value.trim();
         if (val !== '清空') { A.toast('请先输入「清空」确认', true); return; }
         A.confirm('确认清空', '将删除全部消息、回复、待办与在线时长记录，且无法恢复。', '确认清空', async function () {
@@ -786,11 +1161,12 @@
             await A.api('/assistant/api/settings/clear', { method: 'POST', body: { confirm: '清空' } });
             document.getElementById('clear-confirm').value = '';
             A.toast('已清空');
-            await self.load();
             A.refreshOverview();
           } catch (err) { A.toast(err.message, true); }
         });
       });
-    }
-  };
+    },
+    afterLoad() { recallPanel.load(); },
+  });
+
 })();

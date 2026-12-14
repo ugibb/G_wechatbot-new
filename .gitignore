@@ -43,5 +43,14 @@ setup/*.exe
 
 # 本地运行时数据与备份
 data/assistant.db
+data/media/
+# 记忆库（内容来自本地聊天记录，与 HistoryProfiles 同理不入库）
+data/memory_bridge/
+# 论坛运行期数据
+forum_data/
+# 运行日志与排查草稿（含本地配置导出副本）
+logs/
+# 手动数据备份（含 config.py 真实副本）
+数据备份/
 recurring_reminders.json
 *.bak

@@ -54,6 +54,8 @@
   .empty { color: var(--vl-text-dim); font-size: 13px; padding: 20px; text-align: center; }
   .add-row textarea { min-height: 60px; margin-bottom: 8px; width: 100%; resize: vertical; }
   .imp-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .chk { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 4px; cursor: pointer; }
+  .chk input { width: 15px; height: 15px; flex: none; }
   .imp-row label { font-size: 12px; color: var(--vl-text-dim); }
   .imp-row input { width: 70px; }
   #toast { position: fixed; bottom: 24px; right: 24px; background: var(--vl-accent-bg);
@@ -63,10 +65,10 @@
 </head>
 <body>
 <header>
-  <h1>Virtual Life 记忆库</h1>
-  <span class="brand">WeChatBot × virtual-life 记忆引擎</span>
+  <h1>记忆库</h1>
+  <span class="brand">内置检索式记忆引擎 · BM25 + 遗忘曲线</span>
   <span style="flex:1"></span>
-  <a href="/">← 配置编辑器</a>
+  <a href="/assistant">← 微信助手</a>
 </header>
 <div class="grid">
   <div>
@@ -84,6 +86,23 @@
         </div>
         <button class="danger" style="width:100%" onclick="addMemory()">写入终身记忆</button>
       </div>
+    </div>
+    <div class="card" style="margin-top:18px">
+      <h2>引擎设置</h2>
+      <label class="chk"><input type="checkbox" id="stEnabled"><span>记录聊天入库</span></label>
+      <div class="meta" style="margin:-4px 0 10px">关掉后不再写新记忆，已有记忆仍可检索删除</div>
+      <label class="chk"><input type="checkbox" id="stInject"><span>回复时注入检索记忆</span></label>
+      <div class="meta" style="margin:-4px 0 10px">开启后用检索到的 top 记忆替换提示词里的「## 记忆片段」；关掉则沿用机器人原有的全量记忆</div>
+      <div class="imp-row">
+        <label>注入条数</label>
+        <input type="number" id="stTopk" min="1" max="20" value="5">
+      </div>
+      <div class="imp-row">
+        <label>记忆库目录</label>
+        <input type="text" id="stDir" placeholder="data/memory_bridge">
+      </div>
+      <div class="meta" style="margin:0 0 10px">相对项目根目录或绝对路径；换目录只影响之后的写入，旧库文件不会自动搬走</div>
+      <button style="width:100%" onclick="saveSettings()">保存设置</button>
     </div>
   </div>
   <div>
@@ -106,17 +125,42 @@ function toast(msg) {
   t.textContent = msg; t.style.display = 'block';
   setTimeout(() => t.style.display = 'none', 2200);
 }
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
 function loadUsers() {
   fetch('/vl_memory/api/list').then(r=>r.json()).then(d=>{
+    if (d.settings) fillSettings(d.settings);
     const el = document.getElementById('userList');
-    if (!d.users.length) { el.innerHTML = '<div class="empty">还没有记忆库——和 bot 聊过天就有了</div>'; return; }
+    if (!d.users || !d.users.length) { el.innerHTML = '<div class="empty">还没有记忆库——和 bot 聊过天就有了</div>'; return; }
     el.innerHTML = d.users.map(u =>
-      `<div class="user-item" data-db="${u.db}" onclick="pickUser('${u.db}','${u.user}')">
-         <div class="name">${u.user}</div>
-         <div class="meta">${u.total} 节点 · 终身 ${u.key3} · 最近 ${u.last}</div>
+      `<div class="user-item" data-db="${esc(u.db)}" onclick="pickUser('${esc(u.db)}','${esc(u.user)}')">
+         <div class="name">${esc(u.user)}</div>
+         <div class="meta">${u.total} 节点 · 终身 ${u.key3} · 最近 ${esc(u.last)}</div>
        </div>`).join('');
-    if (d.users.length) pickUser(d.users[0].db, d.users[0].user);
+    pickUser(d.users[0].db, d.users[0].user);
   });
+}
+function fillSettings(s) {
+  document.getElementById('stEnabled').checked = !!s.enabled;
+  document.getElementById('stInject').checked = !!s.inject;
+  document.getElementById('stTopk').value = s.topk || 5;
+  document.getElementById('stDir').value = s.dir || '';
+}
+function saveSettings() {
+  const payload = {
+    VL_MEMORY_ENABLED: document.getElementById('stEnabled').checked,
+    VL_MEMORY_INJECT: document.getElementById('stInject').checked,
+    VL_MEMORY_TOPK: parseInt(document.getElementById('stTopk').value || '5', 10),
+    VL_MEMORY_DIR: document.getElementById('stDir').value.trim(),
+  };
+  fetch('/vl_memory/api/settings', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(payload)}).then(r=>r.json()).then(d=>{
+      if (d.error) { toast(d.error); return; }
+      toast('已保存，最多 5 秒生效');
+      if (d.settings) fillSettings(d.settings);
+    }).catch(()=>toast('保存失败'));
 }
 function pickUser(db, user) {
   curDb = db;
@@ -129,14 +173,14 @@ function doSearch() {
   fetch('/vl_memory/api/search', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({db: curDb, query: q})}).then(r=>r.json()).then(d=>{
     const el = document.getElementById('results');
-    if (d.error) { el.innerHTML = `<div class="empty">${d.error}</div>`; return; }
+    if (d.error) { el.innerHTML = `<div class="empty">${esc(d.error)}</div>`; return; }
     if (!d.hits.length) { el.innerHTML = '<div class="empty">没有命中——这段记忆还没发生</div>'; return; }
     el.innerHTML = d.hits.map(h=>{
       const cls = h.retention >= 0.8 ? 'ret-keep' : (h.retention >= 0.5 ? 'ret-blur' : 'ret-lost');
       const tag = h.retention < 0.5 ? '（有点模糊）' : '';
-      return `<div class="hit"><div class="meta">[${h.kind}] 保留度 <span class="${cls}">${h.retention}</span></div>
-              <div class="text">${tag}${h.text}</div>
-              <div class="hit-actions"><button class="danger" onclick="delMemory(${h.id||0},'${h.text.slice(0,20)}')">删除</button></div></div>`;
+      return `<div class="hit"><div class="meta">[${esc(h.kind)}] 保留度 <span class="${cls}">${h.retention}</span> · 相关度 ${h.score} · key${h.key}</div>
+              <div class="text">${tag}${esc(h.text)}</div>
+              <div class="hit-actions"><button class="danger" onclick="delMemory(${h.id||0})">删除</button></div></div>`;
     }).join('');
   });
 }
@@ -144,10 +188,11 @@ function loadAll() {
   if (!curDb) return;
   fetch('/vl_memory/api/all?db=' + encodeURIComponent(curDb)).then(r=>r.json()).then(d=>{
     const el = document.getElementById('results');
-    if (d.error) { el.innerHTML = `<div class="empty">${d.error}</div>`; return; }
+    if (d.error) { el.innerHTML = `<div class="empty">${esc(d.error)}</div>`; return; }
+    if (!d.items.length) { el.innerHTML = '<div class="empty">这个库还是空的</div>'; return; }
     el.innerHTML = d.items.map(it =>
-      `<div class="hit"><div class="meta">[${it.kind}] id=${it.id} · 重要度 ${it.importance} · key${it.key} · 被检索 ${it.access} 次</div>
-       <div class="text">${it.text}</div>
+      `<div class="hit"><div class="meta">[${esc(it.kind)}] id=${it.id} · 重要度 ${it.importance} · key${it.key} · 被检索 ${it.access} 次 · 保留度 ${it.retention}</div>
+       <div class="text">${esc(it.text)}</div>
        <div class="hit-actions"><button class="danger" onclick="delMemory(${it.id})">删除</button></div></div>`).join('');
   });
 }
@@ -156,7 +201,7 @@ function delMemory(id) {
   fetch('/vl_memory/api/delete', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({db: curDb, id: id})}).then(r=>r.json()).then(d=>{
       toast(d.ok ? '已删除（她忘了）' : (d.error||'失败'));
-      loadAll();
+      loadAll(); loadUsers();
   });
 }
 function addMemory() {
@@ -165,9 +210,9 @@ function addMemory() {
   if (!text || !curDb) { toast('先选用户再写'); return; }
   fetch('/vl_memory/api/add', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({db: curDb, text: text, importance: imp})}).then(r=>r.json()).then(d=>{
-      toast(d.ok ? '已写入终身记忆' : (d.error||'失败'));
+      toast(d.ok ? (d.note || '已写入') : (d.error||'失败'));
       document.getElementById('addText').value = '';
-      loadAll();
+      loadAll(); loadUsers();
   });
 }
 loadUsers();
