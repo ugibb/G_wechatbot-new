@@ -1,0 +1,10 @@
+{
+  "name": "MCP 查询工具",
+  "version": "1.0.0",
+  "author": "内置推荐",
+  "description": "接入 MCP 工具服务器（如网页抓取、搜索、天气等查询类）。聊天里自然提到天气/汇率/新闻/查一下，会自动查；也可发「/工具 问题」手动触发。服务器与用法提示在设置里配置。",
+  "entry": "main.py",
+  "hooks": ["on_startup", "augment_prompt"],
+  "timeouts": {"command": 180, "augment_prompt": 90},
+  "permissions": ["发消息", "联网", "执行本地命令(stdio服务器)"]
+}

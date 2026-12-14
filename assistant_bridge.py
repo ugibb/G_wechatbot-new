@@ -2,12 +2,14 @@
 
 铁律：这里的任何函数都不能让机器人主流程出错——所有异常自行吞掉并记日志。
 接入点（bot.py）：
-  1. handle_wxauto_message 开头      → record_incoming
-  2. send_reply 之前                 → should_hold / hold_reply / record_outgoing
-  3. 启动线程区                      → start(wx, logger, model_fn)
+  1. message_listener 收到原始消息   → record_from_message（凡监听必留档，含富媒体）
+  2. 语音转写 / 识图描述加工完        → enrich_incoming（回写同一条，不新增）
+  3. send_reply 之前                 → should_hold / hold_reply / record_outgoing
+  4. 启动线程区                      → start(wx, logger, model_fn)
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -28,10 +30,26 @@ _start_lock = threading.Lock()
 _last_incoming_ts: dict[str, float] = {}
 _sent_times: list[float] = []
 
+# WxMessage.type（wxbot._TYPE_MAP + _classify 的产出）→ 消息中心用的类型词表。
+# 旧表漏了 emotion/file/location/recall，这四类以前全被兜成 text。
 MSG_TYPE_MAP = {
     "text": "text", "image": "image", "voice": "voice", "video": "video",
-    "link": "card", "quote": "text", "merge": "card", "emoji": "emoji",
-    "animation": "emoji", "tickle": "system", "system": "system", "call": "call",
+    "emotion": "emoji", "emoji": "emoji", "animation": "emoji",
+    "location": "location", "file": "file", "link": "card", "card": "card",
+    "quote": "quote", "merge": "merge", "system": "system", "tickle": "system",
+    "recall": "recall", "call": "call",
+}
+
+# 需要把本体（图片/音频/视频/文件）解密落盘的类型
+MEDIA_KINDS = ("image", "voice", "video", "file")
+
+# 兼容层喂模型时故意把图片/语音正文折成空串，消息中心得有可读的占位标签
+TYPE_LABEL = {
+    "image": "[图片]", "voice": "[语音]", "video": "[视频]", "emoji": "[动画表情]",
+    "location": "[位置]", "merge": "[聊天记录]", "file": "[文件]",
+    "card": "[卡片]", "link": "[链接]", "mparticle": "[公众号文章]",
+    "miniprogram": "[小程序]", "call": "[音视频通话]", "system": "[系统消息]",
+    "recall": "[撤回的消息]", "contact": "[名片]",
 }
 
 STYLE_PROMPT = (
@@ -67,7 +85,8 @@ def start(wx=None, logger=None, model_fn=None, reminder_ops=None) -> None:
     except Exception as e:
         _log(f"初始化数据库失败: {e}", "warning")
     threading.Thread(target=_loop, name="AssistantBridge", daemon=True).start()
-    _log("桥接线程已启动")
+    threading.Thread(target=_media_loop, name="AssistantMedia", daemon=True).start()
+    _log("桥接线程已启动（消息留档 + 媒体下载）")
 
 
 def _settings() -> dict:
@@ -87,8 +106,219 @@ def _model_name() -> str:
 
 # ---------------------------------------------------------------- 消息记录
 
+_fail_logged: dict[str, float] = {}
+_media_q: list = []
+_media_lock = threading.Lock()
+_MEDIA_RETRY_MAX = 4
+
+
+def _warn_once(key: str, msg: str) -> None:
+    """记录/下载失败要能看见，但同会话 60s 只报一次，别把日志刷爆。"""
+    now = time.time()
+    if now - _fail_logged.get(key, 0) < 60:
+        return
+    _fail_logged[key] = now
+    _log(msg, "warning")
+
+
+def _txt(v) -> str:
+    if isinstance(v, (bytes, bytearray)):
+        return v.decode("utf-8", "ignore")
+    return str(v or "")
+
+
+def _tagv(text: str, *names: str) -> str:
+    """取微信 XML 里第一个标签值：正文、CDATA、属性三种写法都认。"""
+    text = text or ""
+    for name in names:
+        pats = (
+            r"<%s>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</%s>" % (name, name),
+            r"<%s\s[^>]*>([^<]*)<" % name,
+        )
+        for pat in pats:
+            m = re.search(pat, text, re.S)
+            if m and m.group(1).strip():
+                return m.group(1).strip()
+        m = re.search(r'<%s\b[^>]*\bdata="([^"]+)"' % name, text)
+        if m:
+            return m.group(1).strip()
+    return ""
+
+
+def _attrv(text: str, tag: str, *attrs: str) -> str:
+    """取 <tag ... k="v" ...> 上的属性值（videomsg/playlength 这类信息都在属性里）。"""
+    text = text or ""
+    m = re.search(r"<%s\b([^>]*)/?>" % re.escape(tag), text, re.S)
+    if not m:
+        return ""
+    head = m.group(1)
+    for a in attrs:
+        mm = re.search(r'\b%s="([^"]*)"' % re.escape(a), head)
+        if mm and mm.group(1).strip():
+            return mm.group(1).strip()
+    return ""
+
+
+def _raw_xml(msg) -> str:
+    """原始 XML 全文（兼容层喂模型前折成了「[卡片] 标题」，字段只能从这里取）。"""
+    try:
+        full = msg._full_row() or {}
+    except Exception:
+        return ""
+    out = _txt(full.get("content"))
+    if "<" not in out:
+        out = "\n".join(t for t in (_txt(full.get("source")),
+                                    _txt(full.get("packed_info")), out) if t)
+    return out[:store._XML_MAX]
+
+
+def _card_of(xml: str, mtype: str, summary: str = "") -> tuple[str, str, str, dict]:
+    """解析出 (card_kind, title, url, meta)。card_kind 直接当 msg_type 用。"""
+    blob = xml or summary or ""
+    meta: dict = {}
+    if "<refermsg" in blob:
+        return ("quote", _tagv(blob, "title"), "",
+                {"quote_from": _tagv(blob, "nickname") or _tagv(blob, "fromusername"),
+                 "quote_ts": _tagv(blob, "createtime")})
+    if "<record" in blob or mtype == "merge":
+        return ("merge", _tagv(blob, "title"), "", {})
+    if mtype == "location" or "<location" in blob:
+        return ("location", _tagv(blob, "poiname") or _attrv(blob, "location", "poiname", "label"),
+                "", {"address": _tagv(blob, "label") or _attrv(blob, "location", "label")})
+    # 小程序要排在文件前面判：49 型卡片在兼容层统一叫 file，先判 file 就把小程序吃掉了
+    if _tagv(blob, "appid") or "weappiconurl" in blob or _tagv(blob, "username").endswith("@app"):
+        return ("miniprogram", _tagv(blob, "title"), _tagv(blob, "pagepath"),
+                {"appid": _tagv(blob, "appid"),
+                 "appname": _tagv(blob, "appname") or _tagv(blob, "title"),
+                 "username": _tagv(blob, "username"),
+                 "icon": _tagv(blob, "weappiconurl"),
+                 "digest": _tagv(blob, "des")})
+    if "<bigheadimgurl" in blob or ("<nickname" in blob and "<appmsg" not in blob):
+        return ("contact", _tagv(blob, "nickname"), "",
+                {"avatar": _tagv(blob, "bigheadimgurl") or _tagv(blob, "smallheadimgurl")})
+    if "<wefilename" in blob or _tagv(blob, "fileext") or _tagv(blob, "totallen"):
+        name = _tagv(blob, "wefilename") or _tagv(blob, "title")
+        return ("file", name, "",
+                {"size": _tagv(blob, "totallen"), "ext": _tagv(blob, "fileext"),
+                 "md5": _tagv(blob, "md5"), "digest": _tagv(blob, "des")})
+    if mtype == "file" and "<appattach" not in blob and "<appmsg" not in blob:
+        return ("file", _tagv(blob, "wefilename") or _tagv(blob, "title"), "", {})
+    if mtype == "video" or "<videomsg" in blob:
+        return ("video", "", "",
+                {"duration": _attrv(blob, "videomsg", "playlength", "length")
+                 or _tagv(blob, "playlength"),
+                 "md5": _attrv(blob, "videomsg", "md5") or _tagv(blob, "md5")})
+    if mtype == "voice" or "<voicelength" in blob:
+        return ("voice", "", "", {"duration": _tagv(blob, "voicelength"),
+                                  "bytes": _tagv(blob, "length")})
+    if mtype == "image" or "<img " in blob or "<imgsrc" in blob:
+        return ("image", "", "",
+                {"md5": _attrv(blob, "img", "md5") or _tagv(blob, "md5"),
+                 "bytes": _attrv(blob, "img", "hdlength", "length"),
+                 "w": _attrv(blob, "img", "width"), "h": _attrv(blob, "img", "height")})
+    if mtype in ("emotion", "emoji") or "<emoji" in blob.lower():
+        return ("emoji", _tagv(blob, "title"),
+                _attrv(blob, "emoji", "cdnthumburl", "url") or _tagv(blob, "cdnthumburl"),
+                {"pic": _attrv(blob, "emoji", "cdnthumburl", "thumburl")
+                 or _tagv(blob, "cdnthumburl"),
+                 "desc": _attrv(blob, "emoji", "desc")})
+    # 链接/公众号要排在 file 兜底前面：49 型卡片在兼容层一律叫 file
+    url = _tagv(blob, "url") or _tagv(blob, "linkurl")
+    if url.lower().startswith("http"):
+        kind = "mparticle" if ("mp.weixin.qq.com" in url or _tagv(blob, "biz_from")) else "link"
+        return (kind, _tagv(blob, "title"), url,
+                {"digest": _tagv(blob, "des"), "pic": _tagv(blob, "thumburl")})
+    if mtype == "file":
+        return ("file", _tagv(blob, "wefilename") or _tagv(blob, "title"), "",
+                {"size": _tagv(blob, "totallen"), "ext": _tagv(blob, "fileext"),
+                 "digest": _tagv(blob, "des")})
+    if mtype == "call" or "<voipmsg" in blob:
+        return ("call", _tagv(blob, "title"), "", {})
+    return (mtype, "", "", meta)
+
+
+def _media_dir() -> str:
+    try:
+        store.MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    return str(store.MEDIA_DIR)
+
+
+def record_from_message(msg, chat_name: str, *, is_group: bool | None = None) -> int:
+    """监听入口的统一留档：凡进入监听的会话，收到/发出的消息一律入库。
+
+    和「要不要回复」无关 —— 群里没 @ 机器人的消息同样记，这是消息中心能
+    对上微信客户端的前提。返回消息 id，失败返回 0（绝不让主流程出错）。
+    """
+    if not chat_name or msg is None:
+        return 0
+    try:
+        raw_type = str(getattr(msg, "type", "") or "text")
+        mtype = MSG_TYPE_MAP.get(raw_type, "text")
+        attr = str(getattr(msg, "attr", "") or "")
+        if attr == "tickle":
+            mtype = "system"
+        direction = "out" if attr == "self" else "in"
+        content = str(getattr(msg, "content", "") or "")
+        if is_group is None:
+            is_group = str(getattr(getattr(msg, "_chat", None), "_wxid", "") or "") \
+                .endswith("@chatroom")
+        # 自己发的消息：send_reply / WebUI 手动发送已经记过，微信原库回显别再记一遍
+        if direction == "out" and content and store.has_recent_message(
+                chat_name, content, "out"):
+            return 0
+        xml = _raw_xml(msg) if raw_type != "text" else ""
+        card, title, url, meta = _card_of(xml, mtype, content)
+        if not content and title:
+            content = title
+        if not content:
+            label = TYPE_LABEL.get(card) or TYPE_LABEL.get(mtype) or ""
+            dur = str(meta.get("duration") or "").strip()
+            if label and dur and card in ("voice", "video"):
+                label = f"{label} {dur}″"
+            content = label
+        if mtype == "quote":
+            q = getattr(msg, "quote_content", "") or ""
+            if q:
+                meta["quote_content"] = str(q)
+        if mtype == "merge":
+            try:
+                recs = msg.get_messages() or []
+                meta["records"] = [{"sender": r.get("sender", ""),
+                                    "content": str(r.get("content", ""))[:2000]}
+                                   for r in recs[:50]]
+            except Exception:
+                pass
+        if mtype == "link":
+            url = url or str(getattr(msg, "get_url", lambda: "")() or "")
+        ts = int(getattr(msg, "create_time", 0) or time.time())
+        row = getattr(msg, "_row", None) or {}
+        mid = store.record_message(
+            chat_name, direction, content,
+            chat_type="group" if is_group else "private",
+            sender=str(getattr(msg, "sender", "") or ""),
+            sender_wxid=str(getattr(msg, "sender_wxid", "") or ""),
+            msg_type=card or mtype, ts=ts,
+            local_id=getattr(msg, "local_id", None),
+            sort_seq=getattr(msg, "sort_seq", None),
+            title=title, url=url, media_meta=meta, xml=xml,
+            payload=json.dumps({k: _txt(v)[:2000] for k, v in row.items()},
+                               ensure_ascii=False) if row else "",
+        )
+        if mtype in MEDIA_KINDS or card in MEDIA_KINDS:
+            _queue_media(mid, msg, mtype if mtype in MEDIA_KINDS else card)
+        if direction == "in":
+            _last_incoming_ts[chat_name] = time.time()
+        return mid
+    except Exception as e:
+        _warn_once(f"record:{chat_name}", f"记录消息失败({chat_name}): {e}")
+        return 0
+
+
 def record_incoming(chat_name: str, content: str, msg_type: str = "text",
                     sender: str = "", is_group: bool = False) -> None:
+    """兼容旧调用：只有一句话可记的场合（指令、提醒命中）走这里。"""
     if not chat_name or not content:
         return
     try:
@@ -100,11 +330,42 @@ def record_incoming(chat_name: str, content: str, msg_type: str = "text",
             msg_type=MSG_TYPE_MAP.get(str(msg_type or "text"), "text"),
         )
     except Exception as e:
-        _log(f"记录收到的消息失败: {e}", "debug")
+        _warn_once(f"record-in:{chat_name}", f"记录收到的消息失败: {e}")
+
+
+def enrich_incoming(msg, chat_name: str, content: str, msg_type: str | None = None) -> None:
+    """处理链加工完（语音转写、识图描述）后回写入口记下的那条消息。
+
+    入口记录保证「凡监听必留档」，这里只负责让留档内容跟客户端看到的一样全；
+    回写不上就退化成直接插入，总之不能丢。
+    """
+    if not chat_name or not content:
+        return
+    try:
+        raw_type = str(getattr(msg, "type", "") or "text")
+        mtype = MSG_TYPE_MAP.get(raw_type, "text")
+        n = store.enrich_message(chat_name, getattr(msg, "local_id", None),
+                                 content=str(content),
+                                 msg_type=MSG_TYPE_MAP.get(str(msg_type or ""), None))
+        if n:
+            return
+        is_group = str(getattr(getattr(msg, "_chat", None), "_wxid", "") or "") \
+            .endswith("@chatroom")
+        store.record_message(chat_name, "in", str(content),
+                             chat_type="group" if is_group else "private",
+                             sender=str(getattr(msg, "sender", "") or ""),
+                             sender_wxid=str(getattr(msg, "sender_wxid", "") or ""),
+                             msg_type=mtype,
+                             ts=int(getattr(msg, "create_time", 0) or time.time()),
+                             local_id=getattr(msg, "local_id", None),
+                             sort_seq=getattr(msg, "sort_seq", None))
+    except Exception as e:
+        _warn_once(f"enrich:{chat_name}", f"回写消息失败: {e}")
 
 
 def record_outgoing(chat_name: str, content: str, *, sender: str = "",
-                    is_group: bool = False, source: str = "auto") -> None:
+                    is_group: bool = False, source: str = "auto",
+                    ts: int | None = None) -> None:
     if not chat_name or not content:
         return
     try:
@@ -112,11 +373,102 @@ def record_outgoing(chat_name: str, content: str, *, sender: str = "",
         latency = int((time.time() - started) * 1000) if started else 0
         mid = store.record_message(chat_name, "out", str(content),
                                    chat_type="group" if is_group else "private",
-                                   sender=str(sender or ""), msg_type="text")
+                                   sender=str(sender or ""), msg_type="text",
+                                   ts=ts)
         store.record_reply(chat_name, str(content), source=source,
                            model=_model_name(), latency_ms=latency, message_id=mid)
     except Exception as e:
-        _log(f"记录发出的回复失败: {e}", "debug")
+        _warn_once(f"record-out:{chat_name}", f"记录发出的回复失败: {e}")
+
+
+def _queue_media(mid: int, msg, kind: str) -> None:
+    if not mid:
+        return
+    with _media_lock:
+        if len(_media_q) >= 500:
+            del _media_q[:len(_media_q) - 500]
+        _media_q.append({"mid": mid, "msg": msg, "kind": kind, "tries": 0,
+                         "not_before": 0.0})
+
+
+def _rel_media(path: str) -> tuple[str, int]:
+    """把落盘路径换算成 data/media 下的相对路径，供 WebUI 静态路由发文件。"""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        size = 0
+    root = str(store.MEDIA_DIR)
+    try:
+        if os.path.commonpath([os.path.abspath(path), root]) == os.path.abspath(root):
+            return (os.path.relpath(path, root).replace("\\", "/"), size)
+    except (ValueError, OSError):
+        pass
+    dst = os.path.join(root, os.path.basename(path))
+    try:
+        import shutil
+        os.makedirs(root, exist_ok=True)
+        shutil.copy2(path, dst)
+        return (os.path.basename(dst), size)
+    except Exception as e:
+        _warn_once("media:copy", f"媒体归档失败({os.path.basename(path)}): {e}")
+        return ("", size)
+
+
+def _do_media(job: dict) -> bool:
+    """下载一条消息的本体。返回 True 表示不再重试。"""
+    msg = job.get("msg")
+    kind = job.get("kind") or "image"
+    mid = int(job.get("mid") or 0)
+    chat = getattr(msg, "_chat", None)
+    wxid = str(getattr(chat, "_wxid", "") or "")
+    lid = getattr(msg, "local_id", None)
+    media = getattr(_wx, "_media", None)
+    if not (mid and wxid and lid and media is not None):
+        return True
+    try:
+        if kind == "voice":
+            path = media.download_voice(wxid, lid, _media_dir(), to_wav=True)
+        else:
+            path = media.download_media(wxid, lid, _media_dir())
+    except Exception as e:
+        _warn_once(f"media:{kind}", f"{kind} 下载异常({wxid}/{lid}): {e}")
+        path = None
+    if not path:
+        tries = int(job.get("tries", 0)) + 1
+        if tries >= _MEDIA_RETRY_MAX:
+            _warn_once(f"media-missing:{wxid}", f"{kind} 本体不在本地（已试 {tries} 次）")
+            return True
+        job["tries"] = tries
+        job["not_before"] = time.time() + 180 * tries
+        return False
+    rel, size = _rel_media(str(path))
+    meta = {}
+    try:
+        cur = store.get_message(mid) or {}
+        meta = store._json_loads(cur.get("media_meta") or "{}", {}) or {}
+    except Exception:
+        meta = {}
+    meta["bytes"] = size
+    store.update_message_media(mid, media_kind=kind, media_path=rel, media_meta=meta)
+    return True
+
+
+def _process_media(max_jobs: int = 3) -> None:
+    now = time.time()
+    with _media_lock:
+        jobs = [j for j in _media_q if j.get("not_before", 0) <= now][:max_jobs]
+    if not jobs:
+        return
+    for job in jobs:
+        try:
+            done = _do_media(job)
+        except Exception as e:
+            _warn_once("media:loop", f"媒体任务失败: {e}")
+            done = True
+        if done:
+            with _media_lock:
+                if job in _media_q:
+                    _media_q.remove(job)
 
 
 # ---------------------------------------------------------------- 知识注入
@@ -161,6 +513,24 @@ def _rate_limited(s: dict) -> bool:
         cutoff = time.time() - 60
         _sent_times[:] = [t for t in _sent_times if t >= cutoff]
         return len(_sent_times) >= limit
+    except Exception:
+        return False
+
+
+def reply_without_at(chat_name: str) -> bool:
+    """这个群是否允许不 @ 也自动回复（默认关闭 = 必须 @ 或命中关键词）。"""
+    try:
+        contact = store.get_contact(chat_name) or {}
+        return bool(int(contact.get("reply_without_at", 0) or 0))
+    except Exception:
+        return False
+
+
+def should_drop(chat_name: str) -> bool:
+    """该联系人设成「不回复」：只记录消息，既不发也不进待办。"""
+    try:
+        contact = store.get_contact(chat_name) or {}
+        return int(contact.get("auto_reply", 1)) == 0
     except Exception:
         return False
 
@@ -222,6 +592,16 @@ def hold_reply(chat_name: str, incoming: str, reply: str, *, sender: str = "",
 
 
 # ---------------------------------------------------------------- 后台循环
+
+def _media_loop() -> None:
+    """媒体下载单独一条线程：解密落盘是阻塞 IO，不能拖累待办/outbox。"""
+    while True:
+        try:
+            _process_media()
+        except Exception as e:
+            _warn_once("media:loop", f"媒体线程异常: {e}")
+        time.sleep(2)
+
 
 def _loop() -> None:
     last_beat = time.time()
@@ -334,6 +714,8 @@ def _process_outbox() -> None:
                 ok, result = _cmd_learn(item)
             elif kind == "cancel_reminder":
                 ok, result = _cmd_cancel_reminder(item)
+            elif kind == "add_reminder":
+                ok, result = _cmd_add_reminder(item)
             else:
                 ok, result = False, f"未知指令：{kind}"
         except Exception as e:
@@ -362,6 +744,13 @@ def _cmd_cancel_reminder(item: dict) -> tuple[bool, str]:
     if not str(match.get("content") or "").strip():
         return False, "缺少提醒标识"
     return _reminder_ops["remove"](match)
+
+
+def _cmd_add_reminder(item: dict) -> tuple[bool, str]:
+    payload = item.get("payload") or {}
+    if not _reminder_ops or "add" not in _reminder_ops:
+        return False, "机器人未提供提醒接口"
+    return _reminder_ops["add"](payload.get("reminder") or {})
 
 
 def _cmd_refresh_contacts() -> tuple[bool, str]:

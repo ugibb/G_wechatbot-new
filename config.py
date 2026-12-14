@@ -12,7 +12,7 @@
 
 # 用户列表(请配置要和bot说话的账号的微信昵称！)
 # 例如：LISTEN_LIST = [['微信名1', '角色1'],['微信名2', '角色2']]
-LISTEN_LIST = [['微信名1', '角色1'], ['微信名2', '角色2'], ['微信名3', '角色3']]
+LISTEN_LIST = [['用户A', '抽象的女的'], ['群B', '抽象的女的'], ['用户D', '抽象的女的'], ['微信团队', '抽象的女的'], ['文件传输助手', '抽象的女的'], ['群C', '抽象的女的'], ['10000003@chatroom', '抽象的女的']]
 
 # DeepSeek API 配置
 DEEPSEEK_API_KEY = 'YOUR_API_KEY'
@@ -81,6 +81,16 @@ UPLOAD_MEMORY_TO_AI = True
 SAVE_MEMORY_TO_SEPARATE_FILE = True
 CORE_MEMORY_DIR = 'CoreMemory'
 
+# ===== 检索式记忆库（内置引擎，代码在 vl_memory/）=====
+# VL_MEMORY_ENABLED：机器人是否把每条聊天写入检索式记忆库（关掉后页面仍可读旧库）
+# VL_MEMORY_DIR：记忆库目录，相对项目根目录，也可以写绝对路径
+# VL_MEMORY_INJECT：回复时是否用检索到的 top 记忆替换提示词里的「## 记忆片段」
+# VL_MEMORY_TOPK：注入时取几条记忆
+VL_MEMORY_ENABLED = True
+VL_MEMORY_DIR = 'data/memory_bridge'
+VL_MEMORY_INJECT = False
+VL_MEMORY_TOPK = 5
+
 # ===== 聊天记录风格模仿 与 上下文读取 =====
 # 名单里的用户：不再使用他的 Prompt 文件，改用「读取聊天记录」生成的风格档案
 # （保存在 HistoryProfiles/<昵称>.md，在配置页的用户列表里勾选并生成）
@@ -133,7 +143,7 @@ USE_VOICE_CALL_FOR_REMINDERS = True
 # 防撤回：挂载后把监听会话的消息镜像到本地（只读微信库 + 写自己的镜像目录，
 # 不驱动界面），对方撤回后用 /撤回 指令可以看到原文。镜像目录见
 # ~/Documents/wechatauto_recall
-ENABLE_RECALL_GUARD = False
+ENABLE_RECALL_GUARD = True
 # 启动时把每个会话最近多少条历史消息补进镜像（0 = 不补）
 RECALL_BACKFILL = 50
 # 撤回轮询间隔（秒）
@@ -155,11 +165,17 @@ ENABLE_MOMENTS_WATCH = False
 # 朋友圈监听轮询间隔（秒，最小 30）
 MOMENTS_WATCH_INTERVAL = 120
 
-# 联网API配置
+# 联网搜索配置
+# 机器人本体联网 = 本机直接抓取 Bing + 抓正文，不调用「会联网的大模型」。
+# 下面这组 ONLINE_* 是「角色论坛热点开场」专用模型（微信助手 > 模型与 API > 论坛热点检索模型）。
 ENABLE_ONLINE_API = True
-ONLINE_BASE_URL = 'https://opencode.ai/zen/v1'
-ONLINE_MODEL = 'space-bunny-free'
-ONLINE_API_KEY = 'public'
+# 搜索引擎返回结果条数（1-10）
+WEB_SEARCH_RESULT_COUNT = 6
+# 额外抓取前几条结果的正文（0 = 只用搜索摘要）
+WEB_FETCH_PAGE_COUNT = 2
+ONLINE_BASE_URL = 'https://api.deepseek.com'
+ONLINE_MODEL = 'deepseek-flash'
+ONLINE_API_KEY = 'YOUR_API_KEY'
 ONLINE_API_TEMPERATURE = 0.5
 ONLINE_API_MAX_TOKEN = 2000
 SEARCH_DETECTION_PROMPT = '是否需要查询今天的天气、最新的新闻事件、特定网站的内容、股票价格、特定人物的最新动态、歌词、小说情节、游戏内容、网络热梗、历史信息等'
@@ -186,9 +202,9 @@ REMOVE_PARENTHESES = False
 
 # 是否使用辅助模型
 ENABLE_ASSISTANT_MODEL = True
-ASSISTANT_BASE_URL = 'https://opencode.ai/zen/v1'
-ASSISTANT_MODEL = 'space-bunny-free'
-ASSISTANT_API_KEY = 'public'
+ASSISTANT_BASE_URL = 'https://api.deepseek.com'
+ASSISTANT_MODEL = 'deepseek-flash'
+ASSISTANT_API_KEY = 'YOUR_API_KEY'
 ASSISTANT_TEMPERATURE = 0.2
 ASSISTANT_MAX_TOKEN = 1000
 USE_ASSISTANT_FOR_MEMORY_SUMMARY = True

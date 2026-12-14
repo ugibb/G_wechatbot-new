@@ -1,0 +1,10 @@
+{
+  "name": "语音转文字 (Whisper)",
+  "version": "1.0.0",
+  "author": "内置推荐",
+  "description": "收到微信语音消息时，用本地 faster-whisper 转成文字再进对话流程（不依赖微信自带的转文字）。首次使用会自动下载模型，之后全离线。",
+  "entry": "main.py",
+  "hooks": ["on_startup", "on_incoming"],
+  "timeouts": {"on_incoming": 90},
+  "permissions": ["读消息附件"]
+}

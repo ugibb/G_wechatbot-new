@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>插件管理</title>
+<style>
+  :root {
+    --vl-bg-0: #1a1d24; --vl-bg-1: #242830; --vl-bg-2: #1a1d24;
+    --vl-line: #383e4c; --vl-line-soft: #2e3340;
+    --vl-text: #d8d4c8; --vl-text-bright: #e8e4d8; --vl-text-dim: #777d8a;
+    --vl-accent: #8a9a6b; --vl-accent-soft: #a3c48c;
+    --vl-accent-bg: #3a4a2e; --vl-accent-line: #4a5a3a;
+    --vl-warn: #5a4a3a; --vl-danger: #ff6b6b;
+    --vl-font: "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: linear-gradient(160deg, var(--vl-bg-0), #242830);
+         color: var(--vl-text); font-family: var(--vl-font); min-height: 100vh; }
+  header { padding: 18px 28px; border-bottom: 1px solid var(--vl-line);
+           display: flex; align-items: center; gap: 16px;
+           background: rgba(26,29,36,0.92); position: sticky; top: 0; z-index: 10; }
+  header h1 { font-size: 18px; color: var(--vl-text-bright); }
+  header a { color: var(--vl-accent-soft); text-decoration: none; font-size: 13px; }
+  header .brand { font-size: 11px; color: var(--vl-text-dim); border: 1px solid var(--vl-line);
+                  padding: 3px 8px; border-radius: 10px; }
+  .toolbar { display: flex; gap: 8px; align-items: center; }
+  .tabs { display: flex; gap: 6px; padding: 16px 28px 0; max-width: 1400px; margin: 0 auto; }
+  .tab { padding: 8px 20px; border-radius: 8px 8px 0 0; border: 1px solid var(--vl-line);
+         border-bottom: none; background: var(--vl-bg-2); color: var(--vl-text-dim);
+         cursor: pointer; font-size: 13px; font-family: var(--vl-font); }
+  .tab.active { background: var(--vl-bg-1); color: var(--vl-accent-soft);
+                border-color: var(--vl-accent-line); font-weight: bold; }
+  main { max-width: 1400px; margin: 0 auto; padding: 18px 28px 40px; }
+  input, textarea, select { padding: 9px 12px; border-radius: 8px; border: 1px solid var(--vl-line);
+         background: var(--vl-bg-2); color: var(--vl-text); font-family: var(--vl-font); font-size: 13px; }
+  input:focus, textarea:focus, select:focus { outline: none; border-color: var(--vl-accent);
+         box-shadow: 0 0 0 2px rgba(138,154,107,0.25); }
+  textarea.json { width: 100%; min-height: 260px; font-family: Consolas, monospace; resize: vertical; }
+  button { padding: 8px 15px; border-radius: 8px; border: 1px solid var(--vl-accent-line);
+           background: var(--vl-accent-bg); color: #c8d8a8; cursor: pointer;
+           font-family: var(--vl-font); font-size: 13px; transition: all 0.2s; white-space: nowrap; }
+  button:hover { background: var(--vl-accent-line); transform: translateY(-1px); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+  button.danger { background: var(--vl-warn); border-color: #6a5a4a; color: #e8b8a8; }
+  button.ghost { background: transparent; border-color: var(--vl-line); color: var(--vl-text-dim); }
+  button.sm { padding: 5px 11px; font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); gap: 16px; }
+  .pcard { background: var(--vl-bg-1); border: 1px solid var(--vl-line); border-radius: 12px;
+           padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+  .pcard.off { opacity: 0.62; }
+  .pcard .top { display: flex; align-items: center; gap: 10px; }
+  .pcard .pname { font-size: 15px; color: var(--vl-text-bright); font-weight: bold; }
+  .pcard .pid { font-size: 11px; color: var(--vl-text-dim); font-family: Consolas, monospace; }
+  .badge { margin-left: auto; font-size: 12px; padding: 3px 10px; border-radius: 10px; white-space: nowrap; }
+  .badge.on { color: var(--vl-accent-soft); background: var(--vl-accent-bg); }
+  .badge.off { color: var(--vl-text-dim); background: var(--vl-bg-2); border: 1px solid var(--vl-line); }
+  .badge.err { color: #ffb86b; background: var(--vl-warn); }
+  .pcard .desc { font-size: 12.5px; color: var(--vl-text); line-height: 1.5; min-height: 18px; }
+  .pcard .errline { font-size: 11.5px; color: var(--vl-danger); background: rgba(255,107,107,0.08);
+                    border: 1px solid rgba(255,107,107,0.25); border-radius: 6px; padding: 6px 9px;
+                    word-break: break-all; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { font-size: 11px; color: var(--vl-text-dim); border: 1px solid var(--vl-line-soft);
+         border-radius: 6px; padding: 2px 8px; font-family: Consolas, monospace; }
+  .tag.hook { color: var(--vl-accent-soft); border-color: var(--vl-accent-line); }
+  .tag.cmd { color: #8fb8d8; border-color: #3a4a5a; }
+  .tag.perm { color: #d8c08f; border-color: #5a503a; }
+  .pcard .foot { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--vl-line-soft);
+                 padding-top: 10px; }
+  .pcard .meta { font-size: 11px; color: var(--vl-text-dim); margin-right: auto; }
+  .empty { color: var(--vl-text-dim); font-size: 13px; padding: 40px; text-align: center;
+           border: 1px dashed var(--vl-line); border-radius: 12px; }
+  .market-bar { display: flex; gap: 8px; margin-bottom: 16px; }
+  .market-bar input { flex: 1; }
+  /* 弹层 */
+  .mask { position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 50;
+          display: none; align-items: flex-start; justify-content: center; overflow: auto; padding: 40px 16px; }
+  .mask.show { display: flex; }
+  .dialog { background: var(--vl-bg-1); border: 1px solid var(--vl-accent-line); border-radius: 14px;
+            width: 640px; max-width: 96vw; padding: 20px 22px; }
+  .dialog h3 { font-size: 15px; color: var(--vl-accent-soft); margin-bottom: 14px; }
+  .dialog .row { margin-bottom: 12px; }
+  .dialog .row label { display: block; font-size: 12px; color: var(--vl-text-dim); margin-bottom: 5px; }
+  .dialog .row input, .dialog .row select { width: 100%; }
+  .dialog .act { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  pre.log { background: var(--vl-bg-2); border: 1px solid var(--vl-line); border-radius: 8px;
+            padding: 12px; font-size: 11.5px; line-height: 1.55; max-height: 60vh; overflow: auto;
+            white-space: pre-wrap; word-break: break-all; font-family: Consolas, monospace; color: #b8c4a8; }
+  .subtabs { display: flex; gap: 6px; margin-bottom: 14px; }
+  .subtab { padding: 6px 14px; font-size: 12.5px; border-radius: 8px; cursor: pointer;
+            border: 1px solid var(--vl-line); background: var(--vl-bg-2); color: var(--vl-text-dim);
+            font-family: var(--vl-font); }
+  .subtab.active { background: var(--vl-accent-bg); color: var(--vl-accent-soft); border-color: var(--vl-accent-line); }
+  .jobline { font-size: 12px; color: #8fb8d8; margin-left: 10px; }
+  .src-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px;
+              border: 1px solid var(--vl-line-soft); border-radius: 8px; margin-bottom: 8px; }
+  .src-item .sname { color: var(--vl-text-bright); font-size: 13px; }
+  .src-item .surl { font-size: 11px; color: var(--vl-text-dim); font-family: Consolas, monospace;
+                    flex: 1; word-break: break-all; }
+  #toast { position: fixed; bottom: 24px; right: 24px; background: var(--vl-accent-bg);
+           color: var(--vl-accent-soft); padding: 12px 20px; border-radius: 10px;
+           border: 1px solid var(--vl-accent-line); display: none; font-size: 13px; z-index: 99;
+           max-width: 480px; word-break: break-all; }
+  #toast.bad { background: var(--vl-warn); color: #ffb8a8; border-color: #7a5a4a; }
+  .hint { font-size: 11.5px; color: var(--vl-text-dim); line-height: 1.6; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🧩 插件管理</h1>
+  <span class="brand">WeChatBot · plugins/</span>
+  <span style="flex:1"></span>
+  <div class="toolbar">
+    <button class="ghost sm" onclick="scanPlugins(this)">↻ 重新扫描</button>
+    <button onclick="openInstall()">＋ 安装插件</button>
+    <a href="/">← 配置编辑器</a>
+  </div>
+</header>
+
+<div class="tabs">
+  <div class="tab active" id="tab-installed" onclick="switchTab('installed')">已安装</div>
+  <div class="tab" id="tab-market" onclick="switchTab('market')">发现</div>
+</div>
+
+<main>
+  <!-- 已安装 -->
+  <div id="pane-installed">
+    <div class="grid" id="installedGrid"><div class="empty">加载中…</div></div>
+  </div>
+
+  <!-- 发现 -->
+  <div id="pane-market" style="display:none">
+    <div class="market-bar">
+      <input id="mq" placeholder="搜索插件（名称 / 描述 / 标签）…" onkeydown="if(event.key==='Enter')loadMarket()">
+      <select id="msrc"><option value="">全部插件源</option></select>
+      <button onclick="loadMarket()">搜索</button>
+      <button class="ghost" onclick="openSources()">管理插件源</button>
+    </div>
+    <div class="grid" id="marketGrid"><div class="empty">还没有添加插件源。点击右上角「管理插件源」添加 index.json 地址。</div></div>
+  </div>
+</main>
+
+<!-- 安装对话框 -->
+<div class="mask" id="mInstall"><div class="dialog">
+  <h3>安装插件</h3>
+  <div class="subtabs">
+    <div class="subtab active" data-itype="url" onclick="installTab(this,'url')">链接 / GitHub</div>
+    <div class="subtab" data-itype="zip" onclick="installTab(this,'zip')">上传 ZIP</div>
+    <div class="subtab" data-itype="dir" onclick="installTab(this,'dir')">本地目录</div>
+  </div>
+  <div class="row" id="ir-url">
+    <label>插件包直链（zip / tar.gz）或 GitHub 仓库地址</label>
+    <input id="iurl" placeholder="https://github.com/作者/仓库  或  https://…/plugin.zip">
+  </div>
+  <div class="row" id="ir-zip" style="display:none">
+    <label>选择插件 ZIP 包（需含 plugin.json）</label>
+    <input type="file" id="izip" accept=".zip">
+  </div>
+  <div class="row" id="ir-dir" style="display:none">
+    <label>plugins/ 下已拷入的目录名</label>
+    <input id="idir" placeholder="例如 my-tool">
+    <div class="hint" style="margin-top:6px">先把插件文件夹整个放进项目的 plugins/ 目录，再在此处填目录名安装（校验 + 装依赖 + 启用）。</div>
+  </div>
+  <div class="act">
+    <span class="jobline" id="iJob"></span>
+    <button class="ghost" onclick="hide('mInstall')">关闭</button>
+    <button id="iGo" onclick="doInstall(this)">安装</button>
+  </div>
+</div></div>
+
+<!-- 设置对话框 -->
+<div class="mask" id="mSettings"><div class="dialog">
+  <h3 id="setTitle">插件设置</h3>
+  <div class="row"><textarea class="json" id="setJson" spellcheck="false"></textarea>
+    <div class="hint" style="margin-top:6px">JSON 格式，保存后立即写入该插件的 data/settings.json，插件下次调用时生效。</div></div>
+  <div class="act">
+    <button class="ghost" onclick="hide('mSettings')">取消</button>
+    <button onclick="saveSettings(this)">保存</button>
+  </div>
+</div></div>
+
+<!-- 日志对话框 -->
+<div class="mask" id="mLog"><div class="dialog">
+  <h3 id="logTitle">插件日志</h3>
+  <pre class="log" id="logBody">加载中…</pre>
+  <div class="act">
+    <button class="ghost" onclick="loadLog(currentLogPid,this)">刷新</button>
+    <button onclick="hide('mLog')">关闭</button>
+  </div>
+</div></div>
+
+<!-- 插件源管理 -->
+<div class="mask" id="mSources"><div class="dialog">
+  <h3>插件源管理</h3>
+  <div class="row">
+    <label>添加源：名称 + index.json 地址</label>
+    <div style="display:flex;gap:8px">
+      <input id="srcName" placeholder="源名称，如 社区精选" style="width:180px">
+      <input id="srcUrl" placeholder="https://…/index.json">
+      <button onclick="addSource(this)">添加</button>
+    </div>
+    <div class="hint" style="margin-top:6px">index.json 格式：{"plugins":[{"id","name","version","description","zip",…}]}。添加时会即时拉取校验。</div>
+  </div>
+  <div id="srcList"></div>
+  <div class="act"><button onclick="hide('mSources')">完成</button></div>
+</div></div>
+
+<!-- 卸载确认 -->
+<div class="mask" id="mUninstall"><div class="dialog" style="width:480px">
+  <h3 id="unTitle">卸载插件</h3>
+  <div class="hint" id="unDesc"></div>
+  <div class="row" style="margin-top:12px">
+    <label style="display:flex;align-items:center;gap:8px;color:var(--vl-text);font-size:13px">
+      <input type="checkbox" id="unBackup" checked style="width:auto"> 卸载前导出备份包（zip 下载，含数据与日志）
+    </label>
+  </div>
+  <div class="act">
+    <button class="ghost" onclick="hide('mUninstall')">取消</button>
+    <button class="danger" onclick="doUninstall(this)">确认卸载</button>
+  </div>
+</div></div>
+
+<div id="toast"></div>
+
+<script>
+let installType = 'url', currentPid = '', currentLogPid = '';
+const $id = s => document.getElementById(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function toast(msg, bad=false) {
+  const t = $id('toast'); t.textContent = msg; t.className = bad ? 'bad' : ''; t.style.display = 'block';
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', bad ? 6000 : 3000);
+}
+function show(id) { $id(id).classList.add('show'); }
+function hide(id) { $id(id).classList.remove('show'); }
+document.querySelectorAll('.mask').forEach(m => m.addEventListener('click', e => { if (e.target === m) m.classList.remove('show'); }));
+
+async function api(path, opt) {
+  const r = await fetch(path, opt);
+  let j; try { j = await r.json(); } catch { throw new Error('服务返回异常 ' + r.status); }
+  if (!r.ok || j.ok === false) throw new Error(j.error || ('请求失败 ' + r.status));
+  return j;
+}
+const post = (p, body) => api(p, { method: 'POST', headers: {'Content-Type': 'application/json'},
+                                   body: JSON.stringify(body || {}) });
+
+/* ================= 已安装 ================= */
+function badge(p) {
+  if (p.failed) return '<span class="badge err">▲ 已自动停用</span>';
+  return p.enabled ? '<span class="badge on">● 启用中</span>' : '<span class="badge off">○ 已停用</span>';
+}
+function renderInstalled(list) {
+  const g = $id('installedGrid');
+  if (!list.length) { g.innerHTML = '<div class="empty">暂无插件。点右上角「＋ 安装插件」，或把插件文件夹放进 plugins/ 后点「重新扫描」。</div>'; return; }
+  g.innerHTML = list.map(p => {
+    const tags = [
+      ...p.hooks.map(h => `<span class="tag hook">${esc(h)}</span>`),
+      ...(p.commands||[]).map(c => `<span class="tag cmd">/ ${esc(c.replace(/^\//,''))}</span>`),
+      ...(p.permissions||[]).map(x => `<span class="tag perm">${esc(x)}</span>`),
+    ].join('');
+    const err = p.failed && p.last_error ? `<div class="errline">${esc(p.last_error)}</div>` : '';
+    const extra = `<span class="meta">${esc(p.installed_at)} · ${p.size_kb} KB${p.has_routes ? ' · 含页面' : ''}</span>`;
+    return `<div class="pcard ${p.enabled && !p.failed ? '' : 'off'}">
+      <div class="top"><div><div class="pname">${esc(p.name)} <span class="pid">v${esc(p.version||'-')}</span></div>
+        <div class="pid">${esc(p.id)}${p.author ? ' · ' + esc(p.author) : ''}</div></div>${badge(p)}</div>
+      <div class="desc">${esc(p.description)}</div>${err}
+      <div class="tags">${tags}</div>
+      <div class="foot">${extra}
+        ${p.enabled && !p.failed
+          ? `<button class="sm ghost" onclick="toggle('${p.id}',false,this)">停用</button>`
+          : `<button class="sm" onclick="toggle('${p.id}',true,this)">启用</button>`}
+        <button class="sm ghost" onclick="openSettings('${p.id}')">设置</button>
+        <button class="sm ghost" onclick="openLog('${p.id}')">日志</button>
+        <button class="sm danger" onclick="askUninstall('${p.id}','${esc(p.name)}')">卸载</button>
+      </div></div>`;
+  }).join('');
+}
+async function loadInstalled() {
+  try { const j = await api('/api/plugins'); window._installed = j.plugins; renderInstalled(j.plugins); }
+  catch (e) { $id('installedGrid').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`; }
+}
+async function toggle(pid, on, btn) {
+  btn.disabled = true;
+  try { await post(`/api/plugins/${pid}/${on ? 'enable' : 'disable'}`);
+        toast(on ? `已启用 ${pid}（消息管线即时生效）` : `已停用 ${pid}（数据保留，可随时恢复）`);
+        if (on && window._installed?.find(x => x.id === pid)?.has_routes)
+          toast(`已启用 ${pid}。注意：插件自带页面需重启 WebUI 后出现。`, true);
+        loadInstalled(); }
+  catch (e) { toast(e.message, true); btn.disabled = false; }
+}
+async function scanPlugins(btn) {
+  btn.disabled = true;
+  try { const j = await post('/api/plugins/scan'); renderInstalled(j.plugins); toast('扫描完成'); }
+  catch (e) { toast(e.message, true); }
+  btn.disabled = false;
+}
+
+/* ================= 设置 ================= */
+async function openSettings(pid) {
+  currentPid = pid;
+  try { const j = await api(`/api/plugins/${pid}/settings`);
+    $id('setTitle').textContent = `插件设置 · ${pid}`;
+    $id('setJson').value = JSON.stringify(j.settings || {}, null, 2);
+    show('mSettings'); }
+  catch (e) { toast(e.message, true); }
+}
+async function saveSettings(btn) {
+  let data; try { data = JSON.parse($id('setJson').value || '{}'); }
+  catch { toast('JSON 格式有误，请检查', true); return; }
+  btn.disabled = true;
+  try { await post(`/api/plugins/${currentPid}/settings`, data); toast('设置已保存'); hide('mSettings'); }
+  catch (e) { toast(e.message, true); }
+  btn.disabled = false;
+}
+
+/* ================= 日志 ================= */
+async function openLog(pid) { currentLogPid = pid; $id('logTitle').textContent = `插件日志 · ${pid}`;
+  $id('logBody').textContent = '加载中…'; show('mLog'); loadLog(pid); }
+async function loadLog(pid, btn) {
+  btn && (btn.disabled = true);
+  try { const j = await api(`/api/plugins/${pid}/log?tail=400`);
+        $id('logBody').textContent = j.log || '（暂无日志）'; }
+  catch (e) { $id('logBody').textContent = '读取失败: ' + e.message; }
+  btn && (btn.disabled = false);
+}
+
+/* ================= 卸载 / 导出 ================= */
+function askUninstall(pid, name) {
+  currentPid = pid;
+  $id('unTitle').textContent = `卸载 · ${name}`;
+  $id('unDesc').textContent = '卸载会删除 plugins/' + pid + '/ 整个目录（含其数据与日志），此操作不可恢复。建议勾选导出备份。';
+  show('mUninstall');
+}
+async function doUninstall(btn) {
+  btn.disabled = true;
+  const backup = $id('unBackup').checked;
+  try {
+    const r = await fetch(`/api/plugins/${currentPid}/uninstall`,
+      { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ backup }) });
+    if (!r.ok) { let e = {}; try { e = await r.json(); } catch {} toast(e.error || '卸载失败', true); btn.disabled = false; return; }
+    const ct = r.headers.get('Content-Type') || '';
+    if (backup && ct.includes('zip')) {
+      const blob = await r.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = (r.headers.get('Content-Disposition') || '').match(/filename="?([^";]+)/)?.[1] || currentPid + '.zip';
+      a.click(); URL.revokeObjectURL(a.href);
+    }
+    hide('mUninstall'); toast(`已卸载 ${currentPid}${backup ? '（备份包已下载）' : ''}`); loadInstalled();
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false;
+}
+
+/* ================= 安装 ================= */
+function openInstall() { $id('iJob').textContent = ''; show('mInstall'); }
+function installTab(el, t) {
+  installType = t;
+  document.querySelectorAll('#mInstall .subtab').forEach(x => x.classList.toggle('active', x === el));
+  ['url','zip','dir'].forEach(k => $id('ir-' + k).style.display = k === t ? '' : 'none');
+}
+function pollJob(jid, onDone) {
+  const t = setInterval(async () => {
+    try {
+      const j = await api('/api/plugins/jobs/' + jid);
+      const s = j.job || {};
+      $id('iJob').textContent = s.status === 'running' ? `进行中：${s.step || ''}…` : '';
+      if (s.status === 'done') { clearInterval(t); toast(`安装成功：${s.plugin || ''} v${s.version || ''}`);
+                                 loadInstalled(); onDone && onDone(); }
+      else if (s.status === 'failed') { clearInterval(t); toast('安装失败：' + (s.error || '未知错误'), true); }
+    } catch (e) { clearInterval(t); toast('任务查询失败：' + e.message, true); }
+  }, 1500);
+  setTimeout(() => clearInterval(t), 20 * 60 * 1000);
+}
+async function doInstall(btn) {
+  btn.disabled = true; $id('iJob').textContent = '提交中…';
+  try {
+    let j;
+    if (installType === 'dir') {
+      const ref = $id('idir').value.trim();
+      if (!ref) throw new Error('请填写目录名');
+      j = await post('/api/plugins/install', { type: 'dir', ref });
+    } else if (installType === 'url') {
+      const ref = $id('iurl').value.trim();
+      if (!ref) throw new Error('请填写链接');
+      j = await post('/api/plugins/install', { type: ref.includes('github.com') ? 'github' : 'url', ref });
+    } else {
+      const f = $id('izip').files[0];
+      if (!f) throw new Error('请选择 ZIP 文件');
+      const fd = new FormData(); fd.append('file', f);
+      const r = await fetch('/api/plugins/install_upload', { method: 'POST', body: fd });
+      j = await r.json(); if (j.ok === false) throw new Error(j.error);
+    }
+    pollJob(j.job);
+  } catch (e) { toast(e.message, true); $id('iJob').textContent = ''; }
+  btn.disabled = false;
+}
+
+/* ================= 市场 ================= */
+async function switchTab(which) {
+  const inst = which === 'installed';
+  $id('tab-installed').classList.toggle('active', inst);
+  $id('tab-market').classList.toggle('active', !inst);
+  $id('pane-installed').style.display = inst ? '' : 'none';
+  $id('pane-market').style.display = inst ? 'none' : '';
+  if (!inst) { loadSources(); if (!window._marketLoaded) loadMarket(); }
+}
+async function loadSources() {
+  try { const j = await api('/api/plugins/sources');
+    $id('msrc').innerHTML = '<option value="">全部插件源</option>' +
+      j.sources.map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('');
+    window._sources = j.sources;
+    renderSourceList(j.sources);
+  } catch (e) { /* 忽略 */ }
+}
+function renderSourceList(srcs) {
+  $id('srcList').innerHTML = srcs.length ? srcs.map(s =>
+    `<div class="src-item"><span class="sname">${esc(s.name)}</span><span class="surl">${esc(s.url)}</span>
+     <button class="sm danger" onclick="delSource('${esc(s.name)}')">删除</button></div>`).join('')
+    : '<div class="hint">暂无插件源。</div>';
+}
+function openSources() { renderSourceList(window._sources || []); show('mSources'); }
+async function addSource(btn) {
+  const name = $id('srcName').value.trim(), url = $id('srcUrl').value.trim();
+  if (!name || !url) { toast('请填写名称和地址', true); return; }
+  btn.disabled = true;
+  try { const j = await post('/api/plugins/sources', { name, url });
+    renderSourceList(j.sources); window._sources = j.sources;
+    $id('srcName').value = ''; $id('srcUrl').value = '';
+    toast('插件源已添加'); loadSources(); }
+  catch (e) { toast(e.message, true); }
+  btn.disabled = false;
+}
+async function delSource(name) {
+  try { const j = await api('/api/plugins/sources', { method: 'DELETE',
+      headers: {'Content-Type':'application/json'}, body: JSON.stringify({ name }) });
+    renderSourceList(j.sources || []); window._sources = j.sources; toast('已删除源 ' + name); loadSources(); }
+  catch (e) { toast(e.message, true); }
+}
+async function loadMarket() {
+  window._marketLoaded = true;
+  const g = $id('marketGrid'); g.innerHTML = '<div class="empty">搜索中…</div>';
+  const q = encodeURIComponent($id('mq').value.trim());
+  const src = encodeURIComponent($id('msrc').value);
+  let j; try { j = await api(`/api/plugins/market?q=${q}&source=${src}`); }
+  catch (e) { g.innerHTML = `<div class="empty">搜索失败：${esc(e.message)}</div>`; return; }
+  const sources = window._sources || [];
+  if (!sources.length) { g.innerHTML = '<div class="empty">还没有添加插件源。点「管理插件源」添加 index.json 地址后即可浏览可安装的插件。</div>'; return; }
+  if (!j.items.length) { g.innerHTML = '<div class="empty">没有匹配的插件。</div>'; return; }
+  g.innerHTML = j.items.map(p => {
+    const has = p.installed_version;
+    const same = has && has === p.version;
+    return `<div class="pcard">
+      <div class="top"><div><div class="pname">${esc(p.name)} <span class="pid">v${esc(p.version||'-')}</span></div>
+        <div class="pid">${esc(p.id)} · ${esc(p._source||'')}${p.author ? ' · ' + esc(p.author) : ''}</div></div>
+        <span class="badge ${has ? 'on' : 'off'}">${has ? (same ? '● 已安装' : '▲ 可更新 → v' + esc(p.version||'')) : '○ 未安装'}</span></div>
+      <div class="desc">${esc(p.description||'')}</div>
+      <div class="tags">${(p.tags||[]).map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+      <div class="foot"><span class="meta">${p.zip ? 'zip 包安装' : '缺少 zip 地址'}</span>
+        <button class="sm" ${!p.zip ? 'disabled' : ''} onclick="marketInstall('${esc(p.zip)}',this)">${has && !same ? '更新' : has ? '重装' : '安装'}</button>
+      </div></div>`;
+  }).join('');
+}
+async function marketInstall(zip, btn) {
+  if (!/^https?:\/\//.test(zip)) { toast('该条目缺少有效 zip 地址', true); return; }
+  btn.disabled = true;
+  try { const j = await post('/api/plugins/install', { type: 'url', ref: zip });
+    $id('iJob').textContent = ''; show('mInstall'); installType = 'url';
+    pollJob(j.job, () => btn.disabled = false);
+  } catch (e) { toast(e.message, true); btn.disabled = false; }
+}
+
+loadInstalled();
+</script>
+</body>
+</html>

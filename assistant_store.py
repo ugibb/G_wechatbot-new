@@ -16,21 +16,36 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "data" / "assistant.db"
+# 媒体本体落在工作区内，WebUI 才能用 send_from_directory 直接发出去
+MEDIA_DIR = BASE_DIR / "data" / "media"
+
+_XML_MAX = 200_000  # 合并转发的 XML 能到几十 KB，封顶保护数据库体积
 
 _init_lock = threading.Lock()
 _initialized = False
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    ts         INTEGER NOT NULL,
-    chat_name  TEXT    NOT NULL,
-    chat_type  TEXT    NOT NULL DEFAULT 'private',
-    sender     TEXT    NOT NULL DEFAULT '',
-    direction  TEXT    NOT NULL,
-    msg_type   TEXT    NOT NULL DEFAULT 'text',
-    content    TEXT    NOT NULL DEFAULT '',
-    todo_id    INTEGER
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          INTEGER NOT NULL,
+    chat_name   TEXT    NOT NULL,
+    chat_type   TEXT    NOT NULL DEFAULT 'private',
+    sender      TEXT    NOT NULL DEFAULT '',
+    sender_wxid TEXT    NOT NULL DEFAULT '',
+    direction   TEXT    NOT NULL,
+    msg_type    TEXT    NOT NULL DEFAULT 'text',
+    content     TEXT    NOT NULL DEFAULT '',
+    todo_id     INTEGER,
+    recalled    INTEGER NOT NULL DEFAULT 0,
+    local_id    INTEGER,
+    sort_seq    INTEGER,
+    title       TEXT    NOT NULL DEFAULT '',
+    url         TEXT    NOT NULL DEFAULT '',
+    media_kind  TEXT    NOT NULL DEFAULT '',
+    media_path  TEXT    NOT NULL DEFAULT '',
+    media_meta  TEXT    NOT NULL DEFAULT '{}',
+    xml         TEXT    NOT NULL DEFAULT '',
+    payload     TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_messages_ts   ON messages(ts);
 CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_name, ts);
@@ -72,6 +87,7 @@ CREATE TABLE IF NOT EXISTS contacts (
     remark     TEXT    NOT NULL DEFAULT '',
     tags       TEXT    NOT NULL DEFAULT '[]',
     auto_reply INTEGER NOT NULL DEFAULT 1,
+    reply_without_at INTEGER NOT NULL DEFAULT 0,
     last_ts    INTEGER NOT NULL DEFAULT 0,
     profile    TEXT    NOT NULL DEFAULT '{}'
 );
@@ -137,6 +153,23 @@ CREATE TABLE IF NOT EXISTS calls (
 CREATE INDEX IF NOT EXISTS idx_calls_ts ON calls(ts);
 """
 
+# 老库缺列时按这里补（executescript 只建表，不会改已存在的表）
+_MIGRATION_COLUMNS = [
+    ("contacts", "reply_without_at", "INTEGER NOT NULL DEFAULT 0"),
+    ("messages", "recalled", "INTEGER NOT NULL DEFAULT 0"),
+    # 全类型留档：微信原始字段 + 媒体本体 + XML/整行快照
+    ("messages", "sender_wxid", "TEXT NOT NULL DEFAULT ''"),
+    ("messages", "local_id", "INTEGER"),
+    ("messages", "sort_seq", "INTEGER"),
+    ("messages", "title", "TEXT NOT NULL DEFAULT ''"),
+    ("messages", "url", "TEXT NOT NULL DEFAULT ''"),
+    ("messages", "media_kind", "TEXT NOT NULL DEFAULT ''"),
+    ("messages", "media_path", "TEXT NOT NULL DEFAULT ''"),
+    ("messages", "media_meta", "TEXT NOT NULL DEFAULT '{}'"),
+    ("messages", "xml", "TEXT NOT NULL DEFAULT ''"),
+    ("messages", "payload", "TEXT NOT NULL DEFAULT ''"),
+]
+
 
 def _connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -158,6 +191,10 @@ def init_db() -> None:
         con = _connect()
         try:
             con.executescript(SCHEMA)
+            for table, column, decl in _MIGRATION_COLUMNS:
+                have = {r[1] for r in con.execute(f"PRAGMA table_info({table})").fetchall()}
+                if column not in have:
+                    con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
             con.execute("INSERT OR IGNORE INTO heartbeat (id, ts, status) VALUES (1, 0, 'offline')")
             con.commit()
             _initialized = True
@@ -181,16 +218,39 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
 def record_message(chat_name: str, direction: str, content: str, *,
                    chat_type: str = "private", sender: str = "",
                    msg_type: str = "text", ts: int | None = None,
-                   todo_id: int | None = None) -> int:
-    """写入一条消息（in=收到 / out=我方发出）。返回消息 id。"""
+                   todo_id: int | None = None, sender_wxid: str = "",
+                   local_id: int | None = None, sort_seq: int | None = None,
+                   title: str = "", url: str = "", media_kind: str = "",
+                   media_path: str = "", media_meta: dict | str | None = None,
+                   xml: str = "", payload: str = "") -> int:
+    """写入一条消息（in=收到 / out=我方发出）。返回消息 id。
+
+    local_id 是微信消息在原库里的编号，同一会话同一方向重复投递时靠它去重，
+    避免监听回调重放把消息中心灌成双份。
+    """
     init_db()
     ts = int(ts or time.time())
+    if not isinstance(media_meta, str):
+        media_meta = json.dumps(media_meta or {}, ensure_ascii=False)
+    if len(xml) > _XML_MAX:
+        xml = xml[:_XML_MAX]
     con = _connect()
     try:
+        if local_id is not None:
+            dup = con.execute(
+                "SELECT id FROM messages WHERE chat_name=? AND local_id=? AND direction=?"
+                " AND ts=? AND content=?",
+                (chat_name, int(local_id), direction, ts, content),
+            ).fetchone()
+            if dup:
+                return dup["id"]
         cur = con.execute(
-            "INSERT INTO messages (ts, chat_name, chat_type, sender, direction, msg_type, content, todo_id)"
-            " VALUES (?,?,?,?,?,?,?,?)",
-            (ts, chat_name, chat_type, sender, direction, msg_type, content, todo_id),
+            "INSERT INTO messages (ts, chat_name, chat_type, sender, sender_wxid, direction,"
+            " msg_type, content, todo_id, local_id, sort_seq, title, url, media_kind,"
+            " media_path, media_meta, xml, payload) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (ts, chat_name, chat_type, sender, sender_wxid, direction, msg_type, content,
+             todo_id, local_id, sort_seq, title, url, media_kind, media_path,
+             media_meta, xml, payload),
         )
         con.execute(
             "INSERT INTO contacts (chat_name, chat_type, last_ts) VALUES (?,?,?)"
@@ -199,6 +259,77 @@ def record_message(chat_name: str, direction: str, content: str, *,
         )
         con.commit()
         return cur.lastrowid
+    finally:
+        con.close()
+
+
+def get_message(message_id: int) -> dict | None:
+    init_db()
+    con = _connect()
+    try:
+        row = con.execute("SELECT * FROM messages WHERE id=?", (int(message_id),)).fetchone()
+        return _row_to_dict(row) if row else None
+    finally:
+        con.close()
+
+
+def update_message_media(message_id: int, *, media_kind: str = "", media_path: str = "",
+                         media_meta: dict | str | None = None, xml: str = "",
+                         title: str = "", url: str = "") -> None:
+    """媒体落盘后回填（下载在工作线程里做，写库时消息行已经存在）。"""
+    init_db()
+    if not isinstance(media_meta, str):
+        media_meta = json.dumps(media_meta or {}, ensure_ascii=False)
+    if len(xml) > _XML_MAX:
+        xml = xml[:_XML_MAX]
+    sets, args = [], []
+    for col, val in (("media_kind", media_kind), ("media_path", media_path),
+                     ("media_meta", media_meta), ("xml", xml),
+                     ("title", title), ("url", url)):
+        if val:
+            sets.append(f"{col}=?")
+            args.append(val)
+    if not sets:
+        return
+    args.append(int(message_id))
+    con = _connect()
+    try:
+        con.execute(f"UPDATE messages SET {', '.join(sets)} WHERE id=?", args)
+        con.commit()
+    finally:
+        con.close()
+
+
+def has_recent_message(chat_name: str, content: str, direction: str = "out",
+                       window: int = 180) -> bool:
+    """近期是否已记过同会话同内容的消息 —— 给自己发的消息去重用。
+
+    send_reply 会把多行回复按行拆成好几个气泡发出，入库时却是拼成一条；微信原库
+    回显的是每个气泡各一条。所以判据是「整条相等，或等于对方那条的某一行」，
+    不做子串匹配（"好的" 这种短句会被误判成重复）。
+    """
+    init_db()
+    if not content:
+        return False
+    want = content.strip()
+    want_lines = {x.strip() for x in want.splitlines() if x.strip()}
+    con = _connect()
+    try:
+        rows = con.execute(
+            "SELECT content FROM messages WHERE chat_name=? AND direction=? AND ts>=?"
+            " ORDER BY id DESC LIMIT 30",
+            (chat_name, direction, int(time.time()) - int(window)),
+        ).fetchall()
+        for r in rows:
+            have = (r["content"] or "").strip()
+            if not have:
+                continue
+            if have == want:
+                return True
+            have_lines = {x.strip() for x in have.splitlines() if x.strip()}
+            if want_lines & have_lines:
+                return True
+        return False
     finally:
         con.close()
 
@@ -239,6 +370,58 @@ def list_messages(chat_name: str | None = None, *, limit: int = 200,
     con = _connect()
     try:
         return [_row_to_dict(r) for r in con.execute(sql, args).fetchall()]
+    finally:
+        con.close()
+
+
+def enrich_message(chat_name: str, local_id: int | None, *, content: str,
+                   msg_type: str | None = None) -> int:
+    """把入口记下的原始消息补写成加工后的正文（语音转写、识图描述等）。
+
+    返回受影响行数；0 表示入口那条没记上（本地库拿不到 local_id 等），调用方
+    应当回退成直接插入，别把消息弄丢。
+    """
+    init_db()
+    if not content or local_id is None:
+        return 0
+    con = _connect()
+    try:
+        cur = con.execute(
+            "UPDATE messages SET content=?, msg_type=COALESCE(?, msg_type)"
+            " WHERE id=(SELECT id FROM messages WHERE chat_name=? AND local_id=?"
+            "   AND direction='in' ORDER BY id DESC LIMIT 1)",
+            (content, msg_type, chat_name, int(local_id)),
+        )
+        con.commit()
+        return cur.rowcount
+    finally:
+        con.close()
+
+
+def mark_recalled(chat_name: str, content: str) -> int:
+    """把防撤回镜像里看到的原文，标回助手自己那条消息（消息中心显示「对方已撤回」）。"""
+    init_db()
+    if not content:
+        return 0
+    con = _connect()
+    try:
+        cur = con.execute(
+            "UPDATE messages SET recalled=1 WHERE chat_name=? AND content=? AND recalled=0",
+            (chat_name, content),
+        )
+        con.commit()
+        return cur.rowcount
+    finally:
+        con.close()
+
+
+def wxid_names() -> dict[str, str]:
+    """会话 username -> 助手里的会话名，给只读外部库（撤回镜像）换算名字用。"""
+    init_db()
+    con = _connect()
+    try:
+        return {r[0]: r[1] for r in con.execute(
+            "SELECT wxid, chat_name FROM contacts WHERE wxid != ''")}
     finally:
         con.close()
 
@@ -457,11 +640,13 @@ def get_contact(chat_name: str) -> dict | None:
 
 def save_contact(chat_name: str, *, chat_type: str | None = None, wxid: str | None = None,
                  remark: str | None = None, tags: list[str] | None = None,
-                 auto_reply: bool | None = None, profile: dict | None = None) -> dict:
+                 auto_reply: bool | None = None, profile: dict | None = None,
+                 reply_without_at: bool | int | None = None) -> dict:
     """建档或更新档案；未传的字段保持原值。"""
     init_db()
     cur = get_contact(chat_name) or {"chat_type": "private", "wxid": "", "remark": "",
-                                     "tags": [], "auto_reply": 0, "profile": {}}
+                                     "tags": [], "auto_reply": 0, "profile": {},
+                                     "reply_without_at": 0}
     merged = {
         "chat_type": chat_type if chat_type is not None else cur["chat_type"],
         "wxid": wxid if wxid is not None else cur["wxid"],
@@ -469,18 +654,20 @@ def save_contact(chat_name: str, *, chat_type: str | None = None, wxid: str | No
         "tags": tags if tags is not None else cur["tags"],
         "auto_reply": int(auto_reply) if auto_reply is not None else cur["auto_reply"],
         "profile": profile if profile is not None else cur["profile"],
+        "reply_without_at": (1 if reply_without_at else 0) if reply_without_at is not None
+        else int(cur.get("reply_without_at", 0) or 0),
     }
     con = _connect()
     try:
         con.execute(
-            "INSERT INTO contacts (chat_name, chat_type, wxid, remark, tags, auto_reply, profile)"
-            " VALUES (?,?,?,?,?,?,?)"
+            "INSERT INTO contacts (chat_name, chat_type, wxid, remark, tags, auto_reply, profile,"
+            " reply_without_at) VALUES (?,?,?,?,?,?,?,?)"
             " ON CONFLICT(chat_name) DO UPDATE SET chat_type=excluded.chat_type, wxid=excluded.wxid,"
             " remark=excluded.remark, tags=excluded.tags, auto_reply=excluded.auto_reply,"
-            " profile=excluded.profile",
+            " profile=excluded.profile, reply_without_at=excluded.reply_without_at",
             (chat_name, merged["chat_type"], merged["wxid"], merged["remark"],
              json.dumps(merged["tags"], ensure_ascii=False), merged["auto_reply"],
-             json.dumps(merged["profile"], ensure_ascii=False)),
+             json.dumps(merged["profile"], ensure_ascii=False), merged["reply_without_at"]),
         )
         con.commit()
     finally:

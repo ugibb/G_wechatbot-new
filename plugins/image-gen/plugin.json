@@ -1,0 +1,10 @@
+{
+  "name": "AI 文生图",
+  "version": "1.0.0",
+  "author": "内置推荐",
+  "description": "聊天里发「/画图 一只戴墨镜的柴犬」即可生成图片并发送。走 OpenAI 兼容的 images 接口，默认配置 SiliconFlow（免费额度可跑 Kolors / SD3.5）。",
+  "entry": "main.py",
+  "hooks": ["on_startup"],
+  "timeouts": {"command": 180},
+  "permissions": ["发消息", "联网"]
+}
