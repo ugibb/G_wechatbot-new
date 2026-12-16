@@ -19,7 +19,7 @@
 - 由于原项目停止更新，现由fanyuantaier继续更新维护
 - 本机器人致力于实现更加拟人化聊天效果，支持多种功能。
 - 本程序现已支持微信4.1.12.26及以上（底层 wechatauto-replica 已适配 4.1.15.13）
-- 本版本已去除 Run.exe 的微信版本检查，可跳过注册表检测直接启动。
+- 本版本起不再附带二进制启动器（原 `Run.exe` 已移除），依赖安装与启动全部由仓库内的 `.bat` 脚本 + `requirements.txt` 完成，便于审计与源码部署。
 
 > [!WARNING]
 > **关于配置里的默认模型地址**：`config.py` 出厂预置的是 `https://opencode.ai/zen/v1` + 模型名 `space-bunny-free`，API Key 填的是 `public`（这个端点不校验 Key）。
@@ -27,11 +27,11 @@
 > 要稳定使用请自己换服务商：在配置页填 Chat / 辅助 / 识图 / 联网各自的地址与 Key（DeepSeek 官方、硅基流动、WeAPIs 等都可以），或点「获取可用模型」列出可用型号再填。本机跑模型的话把地址指成 `http://127.0.0.1:11434/v1` 这类本地端点即可。
 
 # 效果展示
-<img src="Demo_Image/1.png" alt="示例图片1" width="300px">
-<img src="Demo_Image/2.png" alt="示例图片2" width="300px">
-<img src="Demo_Image/3.png" alt="示例图片2" width="300px">
-<img src="Demo_Image/4.png" alt="示例图片3" width="900px">
-<img src="Demo_Image/5.png" alt="示例图片4" width="900px">
+<img src="02-doc/02-design/Demo_Image/1.png" alt="示例图片1" width="300px">
+<img src="02-doc/02-design/Demo_Image/2.png" alt="示例图片2" width="300px">
+<img src="02-doc/02-design/Demo_Image/3.png" alt="示例图片2" width="300px">
+<img src="02-doc/02-design/Demo_Image/4.png" alt="示例图片3" width="900px">
+<img src="02-doc/02-design/Demo_Image/5.png" alt="示例图片4" width="900px">
 
 # 版本号
 - v2.2.8.6（2026-11-01：仅文档——PyPI 描述里的离线包链接换成 2.2.8.5 那份，包内 wechatauto 1.2.9）
@@ -82,18 +82,60 @@
 - 离线包按版本单独打，包内 `python.exe` 与打包机的 Python 小版本一致（当前 3.12.9）；出问题时先跑 `check_env.py`，它会打印读到的监听用户、模型地址与会话数。
 
 # 使用前准备
-1. 请先安装python、pip，python版本应大于等于3.9（用上面的离线包可跳过这一步）
+1. 请先安装python、pip，python版本应大于等于3.9且为64位（用上面的离线包可跳过这一步）
 2. 申请大模型API,推荐WeAPIs https://vg.v1api.cc/register?aff=WnGO
 
 # 快速上手
-1. 登录电脑微信，确保在后台运行
-2. 运行 Run.exe 启动程序，等待自动安装依赖文件（Run.exe 会自动检查 Python 和 pip 环境并安装所需依赖，不检查微信版本）
-3. 在打开的网页中修改配置文件，选择您的API服务提供商、模型，并填入您的API KEY
-4. 在页面左侧点击'Prompt管理' 进入提示词管理页面
-5. 在提示词管理页面您可以参考自带的提示词样式编写或者使用提示词生成器生成您需要的提示词
-6. 回到配置编辑器页面，填入微信昵称或群聊名称，并选择对应提示词
-7. 修改完配置后点击页面右上角'Start Bot'启动程序
-8. 如果想要自定义表情包请将表情包(.gif .png .jpg .jpeg)文件放入emojis文件夹中对应的情绪文件夹内（可以自己添加情绪种类）
+1. 双击 `setup_env.bat`：在仓库根目录建 `.venv` 并按 `requirements.txt` 装依赖（可重复执行，已装的会跳过；脚本自带环境自检）。装依赖只在 `.venv` 里进行，不会污染系统 Python。
+2. 登录电脑微信，确保在后台运行
+3. 双击 `一键启动.bat`（或直接运行 `start_webui.bat` 只起网页服务），浏览器打开 `http://127.0.0.1:5000/assistant`
+4. 在打开的网页中修改配置文件，选择您的API服务提供商、模型，并填入您的API KEY
+5. 在页面左侧点击'Prompt管理' 进入提示词管理页面
+6. 在提示词管理页面您可以参考自带的提示词样式编写或者使用提示词生成器生成您需要的提示词
+7. 回到配置编辑器页面，填入微信昵称或群聊名称，并选择对应提示词
+8. 修改完配置后点击页面右上角'Start Bot'启动程序（该按钮用 `.venv` 的 Python 直接跑 `06-src/bot.py`，不依赖任何编译产物）
+9. 如果想要自定义表情包请将表情包(.gif .png .jpg .jpeg)文件放入 `06-src/assets/emojis` 文件夹中对应的情绪文件夹内（可以自己添加情绪种类）
+
+> 已经用 `pip install wechatbot-new` 装过的话，不必再跑 `setup_env.bat`：命令行 `wechatbot-webui` 起配置网页、`wechatbot` 直接跑机器人，效果等同上面第 1/3 步。
+
+# 目录结构
+
+> 2026-12-14 起按编号目录约定重排：代码与运行时数据收敛到 `06-src/`，文档、媒体产出、日志各归其位。
+
+```
+wechatbot-new/
+├── 01-init/                初始化资料
+├── 02-doc/                 全部文档
+│   ├── 00-raw/               原始调研材料
+│   ├── 01-business/          业务文档
+│   ├── 02-design/            设计文档、使用说明、CHANGELOG、依赖与许可说明
+│   ├── 03-prototype/         界面原型
+│   └── 00-issue/             问题记录
+├── 03-input/               外部输入素材
+├── 04-output/              运行产出（gitignore）
+│   └── media/                微信收到的图/视频/语音/文件（received/）、表情（stickers/）、论坛头像（avatar/）
+├── 05-log/                 全部日志（gitignore）：bot.log、webui.log、wechatauto 日志
+├── 06-src/                 应用本体（代码 + 资源 + 本机状态）
+│   ├── *.py                  bot.py、config_editor.py、config.py、各路由/存储模块
+│   ├── plugins/              插件（定时、防撤回、朋友圈、新闻推送等）
+│   ├── vl_memory/            Virtual Life 记忆库
+│   ├── tools/                辅助脚本
+│   ├── assets/               静态资源（随仓库发布）
+│   │   ├── emojis/             自定义表情包
+│   │   ├── prompts/            提示词文件
+│   │   ├── templates/          Flask 页面模板
+│   │   └── static/             页面 CSS/JS
+│   ├── data/                 运行时状态（gitignore）：assistant.db、核心记忆、
+│   │                         风格档案、聊天上下文、定时任务、论坛数据等
+│   └── wechatauto_logs →     目录联接，实际写入 05-log/
+├── 07-test/                测试脚本
+├── .venv/                  Python 虚拟环境（由 setup_env.bat 创建）
+├── setup_env.bat           建 .venv 并按 requirements.txt 装依赖（源码部署第一步）
+└── 一键启动.bat / start_webui.bat / restart_webui.ps1 / uninstall_all_packages.bat   启动与维护脚本
+```
+
+- **代码锚点**：程序以 `06-src/` 为工作目录，所有相对路径基于此；`Flask` 显式指向 `assets/templates` 与 `assets/static`。
+- **哪些内容不入库**：`06-src/data/`（含本机聊天记录）、`04-output/`、`05-log/`、`.venv/`，删掉这三个目录等于清空本机运行状态，代码与资源不受影响。
 
 # 联系方式
 1. 邮箱 fanyuantaier@163.com
@@ -111,11 +153,11 @@
 - **修改说明**：本项目在上一位维护者基础上兼容了微信4.1.12.26，具体内容包括但不限于：
   - 由于wxautox已经不支持最新版微信，使用opencode复刻出wechatauto-replica（发布在pypi和github）
   - 重构核心代码，全部替换为wechatauto-replica的接口
-  - 去除Run.exe中的检查微信版本功能，不限微信版本
+  - 去除Run.exe中的检查微信版本功能，不限微信版本（该 10 KB 的 .NET 启动器已于 2026-12-14 随源码部署改造整体移除，其装依赖/起网页的职责由 `setup_env.bat` 与 `start_webui.bat` 承担）
 - 修改的具体日期是2026年8月初
 
 ## 许可证和依赖说明
 - **主许可证**：GNU GPL-3.0 或更高版本
 - **依赖库**：项目使用私有授权的微信自动化库作为可选增强功能，并提供开源备选方案
-- **合规性**：详细的许可证合规性说明请参阅 [DEPENDENCIES.txt](DEPENDENCIES.txt)
+- **合规性**：详细的许可证合规性说明请参阅 [DEPENDENCIES.txt](02-doc/02-design/DEPENDENCIES.txt)
 - **用户权利**：无论使用哪种依赖库，用户都享有完整的GPL-3.0自由软件权利

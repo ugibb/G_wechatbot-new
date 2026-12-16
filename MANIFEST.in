@@ -1,14 +1,29 @@
-recursive-include emojis *
-recursive-include prompts *
-recursive-include templates *
-recursive-include Demo_Image *
-recursive-include forum_data *
+recursive-include 06-src/assets/emojis *
+recursive-include 06-src/assets/prompts *
+recursive-include 06-src/assets/templates *
+recursive-include 06-src/assets/static *
+recursive-include 02-doc/02-design/Demo_Image *
+# forum_data 已并入 06-src/data/（运行期状态，不再随包发布）
 include LICENSE
-# 一键启动器：__init__.py 会执行同目录的 Run.exe（见文件内注释）
-include Run.exe
-include __init__.py
+# 源码部署入口：setup_env.bat 建虚拟环境装依赖，一键启动.bat 起微信+WebUI
+include setup_env.bat
+include start_webui.bat
+include restart_webui.ps1
+include 一键启动.bat
 include readme.md
-include CHANGELOG.md
+include 02-doc/02-design/CHANGELOG.md
 include requirements.txt
-include DEPENDENCIES.txt
-include LICENSE_COMPLIANCE.md
+include 02-doc/02-design/DEPENDENCIES.txt
+include 02-doc/02-design/LICENSE_COMPLIANCE.md
+
+# ==================== 排除运行态与派生文件 ====================
+# 通配 prune/exclude 由 distutils 在构建时展开，新增插件自动生效。
+# 依据：2026-12-15 CHANGELOG「去二进制 / 打包收口」条目——出厂包不应带打包机的
+# 语音缓存（文件名即 wxid/群号）、插件日志、state.json 与 __pycache__。
+global-exclude *.pyc *.pyo *.log *.tmp *.silk *.wav *.mp3 *.mp4
+global-exclude state.json .DS_Store Thumbs.db
+recursive-exclude 06-src *.pyc
+prune 06-src/data
+prune 06-src/plugins/*/data
+prune 06-src/plugins/*/logs
+prune 06-src/wechatbot_new.egg-info

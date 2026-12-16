@@ -48,11 +48,20 @@ wechatbot = "bot:main"
 wechatbot-webui = "config_editor:main"
 
 [tool.setuptools]
-py-modules = ["bot", "config", "config_editor", "run", "test_bot", "test_wxbot", "wxbot"]
+package-dir = {"" = "06-src"}
+py-modules = ["bot", "config", "config_editor", "run", "wxbot"]
 include-package-data = true
 
 [tool.setuptools.packages.find]
-include = ["emojis*", "prompts*", "templates*", "Demo_Image*", "forum_data*"]
+where = ["06-src"]
+include = ["assets*", "plugins*"]
+# 运行态目录（插件的 data/ 与 logs/、字节码缓存）不得被发现为包，
+# 否则语音缓存与本机设置会随 wheel 发布。
+exclude = ["*.data", "*.data.*", "*.logs", "*.logs.*", "*.__pycache__", "*.dist-info"]
 
 [tool.setuptools.package-data]
-"*" = ["*", "*/*", "*/*/*", "*/*/*/*"]
+# 只兜两层：plugins/<插件>/<文件>。更深层只有运行态 data/，不再随包发布。
+"*" = ["*", "*/*"]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["*.pyc", "*.pyo", "*.log", "*.silk", "*.wav", "state.json", "*/state.json", "data/*", "*/data/*", "logs/*", "*/logs/*", "__pycache__/*", "*/__pycache__/*"]
