@@ -17,40 +17,33 @@ venv/
 # 离线依赖缓存（第三方 wheel，不纳入版本控制）
 libs/
 
-# 运行时生成的数据
-chat_contexts.json
-user_timers.json
-core_memory/
-CoreMemory/
-memory_temp/
-Memory_Temp/
-forum_data/npc_config.json
-# 「读聊天记录」生成的风格档案（内容来自本地聊天记录，不入库也不发包）
-HistoryProfiles/
-
-# 日志
-*.log
-COMMIT_MSG.txt
-
-# 临时发版正文草稿（不入库）
-release-*.md
-
+# 运行时状态统一区（上下文/核心记忆/会话流水/风格档案/论坛数据/数据库，内容含本地聊天记录，一律不入库）
+06-src/data/
+# 微信接收/表情媒体（运行产物，不入库）
+04-output/
 # 单实例锁（运行时生成）
 .bot_instance.lock
 
 # 安装包（超大二进制，不入库）
 setup/*.exe
 
-# 本地运行时数据与备份
-data/assistant.db
-data/media/
-# 记忆库（内容来自本地聊天记录，与 HistoryProfiles 同理不入库）
-data/memory_bridge/
-# 论坛运行期数据
-forum_data/
-# 运行日志与排查草稿（含本地配置导出副本）
+# 日志（运行日志与排查草稿统一进 05-log；wechatauto 经 junction 写入其下）
 logs/
+05-log/
+*.log
+Image_Temp/
+COMMIT_MSG.txt
+release-*.md
+*.bak
 # 手动数据备份（含 config.py 真实副本）
 数据备份/
-recurring_reminders.json
-*.bak
+
+# 含真实私聊内容的文档与验收脚本（真实昵称/wxid/群号/个人事实原话），一律只留本地
+02-doc/00-issue/20261214-001-*.md
+02-doc/00-issue/20261214-002-*.md
+02-doc/00-issue/20261215-001-*.md
+02-doc/02-design/20261215-001-*.md
+02-doc/02-design/20261215-002-*.md
+07-test/_survey_m1.py
+07-test/_verify_memory_m0.py
+07-test/_verify_memory_m1.py
