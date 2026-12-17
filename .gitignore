@@ -47,3 +47,8 @@ release-*.md
 07-test/_survey_m1.py
 07-test/_verify_memory_m0.py
 07-test/_verify_memory_m1.py
+
+# 插件运行时（家庭数据库/设置/状态/日志含真实聊天内容，一律只留本地）
+06-src/plugins/*/data/
+06-src/plugins/*/state.json
+06-src/plugins/*/logs/

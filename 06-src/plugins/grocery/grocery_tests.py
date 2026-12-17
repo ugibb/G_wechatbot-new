@@ -1,0 +1,297 @@
+# -*- coding: utf-8 -*-
+"""买菜管家离线断言集：小票数据、渲染、降级、口语层，全程不发微信、不调真模型。
+
+跑法（本目录）：python -X utf8 grocery_tests.py
+真机验证在微信里发 /买菜，看是否「一张今日买菜单 + 一句口语」。
+"""
+import datetime
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import grocery_receipt as RC                       # noqa: E402
+from grocery_core import GroceryCore               # noqa: E402
+from grocery_core import prompts as P              # noqa: E402
+import main                                        # noqa: E402
+
+_OK = []
+_FAIL = []
+
+
+def check(label, cond, extra=""):
+    (_OK if cond else _FAIL).append(label)
+    if not cond:
+        _FAIL[-1] += "  <- %s" % (extra,)
+
+
+class Log:
+    def info(self, *a, **k):
+        pass
+
+    warning = error = debug = critical = info
+
+
+class FakeWx:
+    def __init__(self, fail=False):
+        self.sent = []
+        self.fail = fail
+
+    def SendMsg(self, msg="", who=""):
+        if self.fail:
+            raise RuntimeError("屏幕截图失败：screen grab failed")
+        self.sent.append(("text", who, msg))
+        return True
+
+
+class FakeHost:
+    def __init__(self, data_dir, settings, wx=None, send_file_fail=False):
+        self.data_dir = Path(data_dir)
+        (self.data_dir / "tmp").mkdir(parents=True, exist_ok=True)
+        self._settings = settings
+        self._caps = {"wx": wx}
+        self.log = Log()
+        self.send_file_fail = send_file_fail
+        self.files = []
+
+    def settings(self):
+        return dict(self._settings)
+
+    def save_settings(self, d):
+        self._settings.update(d)
+
+    def data_path(self, name):
+        return self.data_dir / name
+
+    def tmp_path(self, name):
+        return self.data_dir / "tmp" / name
+
+    def send_file(self, user, path):
+        self.files.append((user, str(path), Path(str(path)).exists()))
+        if self.send_file_fail:
+            raise RuntimeError("发文件失败")
+        return True
+
+    def send_text(self, user, text):
+        self.files.append(("text", user, text))
+
+    def llm(self, messages):
+        raise AssertionError("离线断言不该调模型")
+
+
+PLAN_TEXT = """【家里缺的】
+- 猪肉（你今天记的）
+- 鸡蛋（你今天记的）
+- 牛奶（你今天记的，说喝光了）
+- 鸡翅（你今天记的，打算 12-18 买）
+
+【今天建议加购】
+铁棍山药、排骨（炖汤）、菠菜
+
+【为什么这么买】
+猪肉鸡蛋牛奶都见底了，明早顺手把鸡翅带上。山药排骨汤温和好消化，菠菜补点绿叶菜，这两天家里还没正经吃过青菜。"""
+
+EMPTY_PLAN = """【家里缺的】
+（这几天没记缺啥）
+
+【今天建议加购】
+番茄、虾仁、娃娃菜
+
+【为什么这么买】
+清单空着，但全家这两天没吃过海鲜和绿叶菜，虾仁娃娃菜补蛋白和纤维，番茄做汤开胃。"""
+
+BLANK_PLAN = ("【家里缺的】\n（这几天没记缺啥）\n\n【今天建议加购】\n（这次没找到合适的搭配，先按上面缺的买）\n\n"
+              "【为什么这么买】\n（理由我再想想，下次补给你）")
+
+CFG_BASE = {"family_id": "test_home", "members": ["全家", "老大"], "ttl_days": 5,
+            "event_ttl_days": 7, "plan": {"recommend_n": 3, "taboo_retry": True},
+            "receipt": {"enabled": True, "width": 1080, "plan": True}}
+
+
+def new_core(data_dir, llm=None):
+    Path(data_dir).mkdir(parents=True, exist_ok=True)
+    return GroceryCore(Path(data_dir) / "g.db", llm=llm, settings=lambda: dict(CFG_BASE))
+
+
+def seed_items(core):
+    core.add_items("猪肉、鸡蛋、牛奶")
+    core.add_items("鸡翅 明天")
+
+
+class FixedLLM:
+    def __init__(self, text):
+        self.text = text
+        self.calls = 0
+
+    def __call__(self, messages):
+        self.calls += 1
+        return self.text
+
+
+class TabooLLM:
+    """第一版推荐排骨，被忌口校验拦下后第二版换成香菜——两轮都不该出现香菜。"""
+
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, messages):
+        self.calls += 1
+        return PLAN_TEXT if self.calls == 1 else PLAN_TEXT.replace("排骨", "香菜")
+
+
+tmp = tempfile.mkdtemp(prefix="grocery_test_")
+try:
+    # ------------------------------------------------------------ 1. 三段解析
+    secs = P.plan_sections(PLAN_TEXT)
+    check("解析出三段标题",
+          set(secs) == {"【家里缺的】", "【今天建议加购】", "【为什么这么买】"}, list(secs))
+    check("缺的区 4 行", len(secs["【家里缺的】"]) == 4, secs["【家里缺的】"])
+    check("理由收成一段", "山药排骨汤" in secs["【为什么这么买】"][0], secs.get("【为什么这么买】"))
+    inline = P.plan_sections("【家里缺的】牛奶、鸡蛋\n【今天建议加购】冬瓜\n【为什么这么买】清淡")
+    check("标题同行的正文也算内容", inline["【家里缺的】"] == ["牛奶、鸡蛋"], inline)
+    check("加购名去掉括号注释", P._plan_names(["铁棍山药、排骨（炖汤）、菠菜"]) == ["铁棍山药", "排骨", "菠菜"],
+          P._plan_names(["铁棍山药、排骨（炖汤）、菠菜"]))
+    check("占位句不当食材", P._plan_names(["（这次没找到合适的搭配，先按上面缺的买）"]) == [])
+    check("超长行不当食材", P._plan_names(["这是一句远远超过十二个字的说明文字不该进明细"]) == [])
+
+    # ------------------------------------------------------------ 2. 采购单数据
+    core = new_core(Path(tmp) / "db", llm=FixedLLM(PLAN_TEXT))
+    seed_items(core)
+    rec = P.receipt_plan(core.context(), PLAN_TEXT)
+    check("采购单有小票抬头", rec and rec["title"] == "今日买菜单" and rec["action"] == "已配好",
+          rec and rec.get("title"))
+    check("编号用 PL 前缀", rec["rid"].startswith("PL-"), rec["rid"])
+    check("分两组明细", [g["label"] for g in rec["groups"]] == ["家里缺的", "今天建议加购"], rec["groups"])
+    check("缺的组取库里的 4 样", len(rec["groups"][0]["items"]) == 4, rec["groups"][0]["items"])
+    want = (core.clock() + datetime.timedelta(days=1)).strftime("%m-%d")
+    dated = [i for i in rec["groups"][0]["items"] if i.get("date")]
+    check("计划日跟着品名走", len(dated) == 1 and dated[0]["date"] == want, dated)
+    check("加购组取自模型输出",
+          [i["name"] for i in rec["groups"][1]["items"]] == ["铁棍山药", "排骨", "菠菜"], rec["groups"][1])
+    check("理由进备注区", "山药排骨汤" in rec["note"], rec.get("note"))
+    check("备注区给 5 行排版位", rec["note_lines"] == 5, rec.get("note_lines"))
+    check("余量参数只在小票", "缺 4 样" in rec["footer"] and "建议加 3 样" in rec["footer"], rec["footer"])
+
+    empty_core = new_core(Path(tmp) / "db_empty")
+    rec2 = P.receipt_plan(empty_core.context(), EMPTY_PLAN)
+    check("空清单盲盒也出单", rec2 and [g["label"] for g in rec2["groups"]] == ["今天建议加购"],
+          rec2 and rec2.get("groups"))
+    check("空清单不谎报缺货", rec2["footer"].startswith("缺 0 样"), rec2["footer"])
+    check("什么都拼不出就不出图", P.receipt_plan({"items": []}, BLANK_PLAN) is None)
+
+    # ------------------------------------------------------------ 3. 渲染与降级
+    from PIL import Image as _IM
+    png = RC.render(rec, Path(tmp) / "plan.png", width=1080)
+    check("采购单渲染成 PNG", Path(png).exists() and Path(png).stat().st_size > 2000,
+          Path(png).stat().st_size if Path(png).exists() else "missing")
+    with _IM.open(png) as im:
+        pw, ph = im.size
+    check("手机分辨率：宽按设置出图", pw == 1080, (pw, ph))
+    check("提案小票是竖幅", ph / pw >= 4.0 / 3.0, "%.2f" % (ph / pw))
+    plain = RC.plain_text(rec)
+    check("降级文字保留两组小标题", "家里缺的（4 样）" in plain and "今天建议加购（3 样）" in plain, plain)
+    check("降级文字保留理由与汇总", "山药排骨汤" in plain and "过期自动划掉" in plain, plain)
+    for it in rec["groups"][0]["items"] + rec["groups"][1]["items"]:
+        check("降级不漏明细：%s" % it["name"], it["name"] in plain, plain)
+    old = P.receipt_add(core.add_items("香菜 2斤")["added"])
+    check("不分组的老小票照常渲染", Path(RC.render(old, Path(tmp) / "old.png")).exists())
+    with _IM.open(RC.render(old, Path(tmp) / "short.png", width=1080)) as im2:
+        sw, sh = im2.size
+    check("内容少的回执也偏竖（靠放大字号，不留大空白）", 1.2 <= sh / sw <= 1.45, "%.2f" % (sh / sw))
+    check("短回执输出仍是手机宽度", sw == 1080, sw)
+
+    # ------------------------------------------------------------ 4. 口语层
+    bad = []
+    for d in range(1, 32):
+        say = P.confirm_plan(datetime.datetime(2026, 12, d, 12, 0))
+        if ("/" in say or "天有效" in say or any(w in say for w in P._ROBOT_TONE)
+                or "【" in say or not say.endswith("。")):
+            bad.append((d, say))
+    check("口语层整月无斜杠/天数/系统腔/标题", not bad, bad)
+    check("口语层提到单子", "单子" in P.confirm_plan() or "单子上" in P.confirm_plan(), P.confirm_plan())
+
+    # ------------------------------------------------------------ 5. 领域层一次调用出三层
+    core2 = new_core(Path(tmp) / "db2", llm=FixedLLM(PLAN_TEXT))
+    seed_items(core2)
+    res = core2.plan_reply()
+    check("plan_reply 交齐三层", set(res) == {"text", "say", "receipt"} and res["receipt"], sorted(res))
+    check("出图时气泡不念三段", "【家里缺的】" not in res["say"], res["say"])
+    check("一次提案只问一次模型", core2._llm.calls == 1, core2._llm.calls)
+
+    junk = new_core(Path(tmp) / "db3", llm=FixedLLM("今天随便吃点就行"))
+    seed_items(junk)
+    rj = junk.plan_reply()
+    check("解析不出明细就不出图", rj["receipt"] is None, rj["receipt"])
+    check("退回文字时气泡=全文，不丢内容", rj["say"] == rj["text"] and "【家里缺的】" in rj["text"],
+          rj["say"][:40])
+
+    tk = new_core(Path(tmp) / "db4", llm=TabooLLM())
+    seed_items(tk)
+    tk.set_taboos("全家", ["香菜"])
+    tkres = tk.plan_reply()
+    trec = tkres["receipt"]
+    flat = [i["name"] for g in trec["groups"] for i in g["items"]] + [trec.get("note", ""), trec.get("footer", "")]
+    check("忌口词不进小票", all("香菜" not in x for x in flat), flat)
+    check("忌口词不进气泡", "香菜" not in tkres["say"], tkres["say"])
+
+    # ------------------------------------------------------------ 6. 适配层
+    # 用「内容稳定」的 core：tk 的假模型每次返回不同文案，第二次就撞忌口、单子拼不出来，
+    # 适配层测的就不是同一条路径了。
+    stable = new_core(Path(tmp) / "db5", llm=FixedLLM(PLAN_TEXT))
+    seed_items(stable)
+    wx = FakeWx()
+    host = FakeHost(Path(tmp) / "h1", dict(CFG_BASE), wx=wx)
+    main._host, main._core = host, stable
+    ctxm = {"username": "小可", "sender": "小可"}
+    out = main._plan_reply(ctxm, stable.plan_reply())
+    check("提案只发一张图", len(host.files) == 1, host.files)
+    check("图后跟一句口语", len(wx.sent) == 1 and "【" not in wx.sent[0][2], wx.sent)
+    check("已自行发送则返回空串", out == "", out)
+    left = list((Path(tmp) / "h1" / "tmp").glob("receipt_*.png"))
+    check("发完即删临时图", not left and all(Path(p).exists() is False for _, p, _ in host.files), left)
+
+    wx2 = FakeWx()
+    cfg2 = dict(CFG_BASE)
+    cfg2["receipt"] = {"enabled": True, "width": 1080, "plan": False}
+    host2 = FakeHost(Path(tmp) / "h2", cfg2, wx=wx2)
+    main._host, main._core = host2, stable
+    main._plan_reply(ctxm, stable.plan_reply())
+    check("关掉提案出图 → 不发图", host2.files == [], host2.files)
+    check("关掉提案出图 → 退回三段文字",
+          any("【为什么这么买】" in m for _, _, m in wx2.sent), wx2.sent)
+
+    wx3 = FakeWx()
+    host3 = FakeHost(Path(tmp) / "h3", dict(CFG_BASE), wx=wx3, send_file_fail=True)
+    main._host, main._core = host3, stable
+    main._plan_reply(ctxm, stable.plan_reply())
+    sent3 = " ".join(m for _, _, m in wx3.sent)
+    check("发图失败降级：明细不丢", "铁棍山药" in sent3 and "鸡翅" in sent3, sent3)
+    check("发图失败降级：理由不丢", "山药排骨汤" in sent3, sent3)
+    check("发图失败降级：仍带一句口语", "单子" in sent3, sent3)
+
+    wx4 = FakeWx(fail=True)
+    host4 = FakeHost(Path(tmp) / "h4", dict(CFG_BASE), wx=wx4)
+    main._host, main._core = host4, stable
+    main._plan_reply(ctxm, stable.plan_reply())
+    check("连文字直发都挂了也不空手", any(f[0] == "text" and "【" not in f[2] for f in host4.files),
+          (wx4.sent, host4.files))
+
+    main._host = main._core = None
+    # ------------------------------------------------------------ 7. 设置种子
+    cfg5 = {"family_id": "test_home", "receipt": {"enabled": True, "width": 720}}
+    host5 = FakeHost(Path(tmp) / "h5", cfg5)
+    main._host = host5
+    main._seed_settings()
+    check("老 settings 补上新键 receipt.plan",
+          host5.settings()["receipt"].get("plan") is True, host5.settings()["receipt"])
+    check("补键不覆盖用户已改的值", host5.settings()["receipt"]["width"] == 720, host5.settings())
+    main._host = None
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+print("PASS %d / FAIL %d" % (len(_OK) - len(_FAIL), len(_FAIL)))
+for f in _FAIL:
+    print("  FAIL:", f)
+sys.exit(1 if _FAIL else 0)

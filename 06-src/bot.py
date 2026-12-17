@@ -2838,6 +2838,51 @@ def process_user_messages(user_id):
             logger.error(f"用户消息处理失败 (用户: {user_id}): {str(e)}")
             raise
         
+def _ensure_wechat_window(tag=''):
+    """发送前把微信主窗从「最小化」里捞回来。
+
+    窗口一旦最小化，wechatauto 的 UIA/截图拿不到渲染区，SendMsg 会抛
+    「屏幕截图失败：screen grab failed」——收消息走本地库照常，回消息全静默失败，
+    看起来就像插件没响应。这里只做还原，不抢前台（激活是库自己的事）。
+    """
+    try:
+        gui = getattr(wx, '_gui', None)
+        hwnd = getattr(gui, 'main_hwnd', 0) if gui else 0
+        if not hwnd:
+            return False
+        u = ctypes.windll.user32
+        if not u.IsWindow(hwnd):
+            logger.warning(f"微信主窗口已不存在（{tag}）——微信被关了？发送大概率失败")
+            return False
+        if u.IsIconic(hwnd):
+            u.ShowWindow(hwnd, 9)  # SW_RESTORE
+            logger.info(f"微信主窗口被最小化，已还原后再发送（{tag}）")
+            time.sleep(0.6)
+            return True
+        return True
+    except Exception as e:
+        logger.debug(f"微信窗口还原自检异常（忽略）: {e}")
+        return False
+
+
+def _plugin_send_file(user, path):
+    """插件发图/发文件同样要窗口可见（买菜小票、TTS 音频都走这里）。"""
+    _ensure_wechat_window(f"发文件给 {user}")
+    return wx.SendFiles(path, who=user)
+
+
+def _probe_desktop(tag=''):
+    """发送连续失败时区分两种根因：窗口问题 vs 会话没桌面（锁屏/RDP 掉线）。"""
+    try:
+        from PIL import ImageGrab
+        ImageGrab.grab()
+        return True
+    except Exception as e:
+        logger.error(f"当前会话抓不到屏幕（{tag}）: {e}——桌面不可用（锁屏或远程会话掉线），"
+                     f"需要有人在这个账号的桌面上登录一次才能恢复发送")
+        return False
+
+
 def send_reply(user_id, sender_name, username, original_merged_message, reply, is_system_message=False):
     """发送回复消息，可能分段发送，并管理发送标志。
     
@@ -2862,6 +2907,7 @@ def send_reply(user_id, sender_name, username, original_merged_message, reply, i
     try:
         is_sending_message = True  # <<< 在发送前设置标志
         logger.info(f"准备向 {sender_name} (用户ID: {user_id}) 发送消息")
+        _ensure_wechat_window(f"发给 {user_id}")
 
         # --- 表情包发送逻辑 ---
         emoji_path = None
@@ -3003,6 +3049,9 @@ def send_reply(user_id, sender_name, username, original_merged_message, reply, i
                             logger.warning(f"发送文本消息失败，尝试第 {attempt + 1} 次")
                     except Exception as e:
                         logger.warning(f"发送文本消息异常，尝试第 {attempt + 1} 次: {str(e)}")
+                        _ensure_wechat_window(f"重试 {attempt + 1}")
+                        if attempt == 2:
+                            _probe_desktop(f"发给 {user_id}")
                     
                     if attempt < 2:  # 不是最后一次尝试
                         time.sleep(0.5)  # 短暂等待后重试
@@ -5169,7 +5218,8 @@ def main():
             import assistant_bridge as _ab
             _ab.start(wx=wx, logger=logger,
                       model_fn=lambda messages, uid: call_chat_api_with_retry(messages, uid, is_summary=True),
-                      reminder_ops=assistant_reminder_ops())
+                      reminder_ops=assistant_reminder_ops(),
+                      ensure_window=_ensure_wechat_window)
         except Exception as _ab_err:
             logger.warning(f"助手桥接启动失败（不影响机器人运行）: {_ab_err}")
 
@@ -5181,7 +5231,7 @@ def main():
                 send_text=lambda user, text: send_reply(user, user, user, '', text),
                 send_cmd=lambda user, label, text: send_reply(user, user, user, label, text,
                                                               is_system_message=True),
-                send_file=lambda user, path: wx.SendFiles(path, who=user),
+                send_file=_plugin_send_file,
                 llm=lambda messages: call_chat_api_with_retry(messages, 'plugin',
                                                               is_summary=True),
                 vision=recognize_image,

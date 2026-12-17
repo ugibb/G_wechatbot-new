@@ -957,6 +957,7 @@ DEFAULT_SETTINGS = {
     "quiet_end": "08:00",
     "max_per_minute": 20,
     "knowledge_enabled": True,
+    "offline_alert": True,           # 重新上线后把失联空窗发到文件传输助手（不动登录设置）
 }
 
 
@@ -1216,8 +1217,26 @@ def complete_outbox(oid: int, *, ok: bool = True, result: str = "") -> None:
         con.close()
 
 
+def reclaim_orphans() -> dict:
+    """回收上一次进程领走却没收尾的任务，返回 {"outbox": n, "todos": m}。
+
+    只在新进程启动时调用：此刻还挂着 running/sending 的行必然属于已死进程
+    （UI 阻塞看门狗自杀、崩溃、手动重启都算），运行中回收会把正在发的重复投出去。
+    """
+    init_db()
+    con = _connect()
+    try:
+        ob = con.execute("UPDATE outbox SET status='pending' WHERE status='running'").rowcount
+        td = con.execute("UPDATE todos SET status='passed' WHERE status='sending'").rowcount
+        con.commit()
+        return {"outbox": ob, "todos": td}
+    finally:
+        con.close()
+
+
 def list_outbox(limit: int = 50) -> list[dict]:
     init_db()
+
     con = _connect()
     try:
         rows = con.execute("SELECT * FROM outbox ORDER BY id DESC LIMIT ?", (limit,)).fetchall()

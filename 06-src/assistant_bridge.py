@@ -26,11 +26,18 @@ _wx = None
 _logger = None
 _model_fn = None
 _reminder_ops = None
+_ensure_window = None
 _started = False
 _start_lock = threading.Lock()
 
 _last_incoming_ts: dict[str, float] = {}
 _sent_times: list[float] = []
+
+# 失联告警（方案 C：只告警，不动自动登录、不碰会话权限）
+_ALERT_CHAT = "文件传输助手"   # 只发给自己，不惊动任何联系人
+_ALERT_GAP = 600              # 掉线 10 分钟以上才说，手动重启不刷屏
+_ALERT_BACKOFF = (60, 180, 300, 600, 900)   # 桌面不可用（锁屏/RDP 断开）时的重投间隔
+_alert: dict = {"text": "", "oid": 0, "tries": 0, "next_ts": 0}
 
 # WxMessage.type（wxbot._TYPE_MAP + _classify 的产出）→ 消息中心用的类型词表。
 # 旧表漏了 emotion/file/location/recall，这四类以前全被兜成 text。
@@ -70,20 +77,98 @@ def _log(msg: str, level: str = "info") -> None:
         pass
 
 
-def start(wx=None, logger=None, model_fn=None, reminder_ops=None) -> None:
-    """启动桥接后台线程（幂等）。wx 用于发消息/读会话，model_fn 用于生成风格档案。"""
-    global _wx, _logger, _model_fn, _reminder_ops, _started
+def _queue_alert(text: str) -> None:
+    _alert["oid"] = store.create_outbox("send", chat_name=_ALERT_CHAT, payload={"content": text})
+
+
+def _retry_alert() -> None:
+    """告警自己也可能发不出去（锁屏、RDP 断开时桌面不可用）——退避重投，最多 6 次约半小时。
+
+    这段时间里桌面很可能已经回来了，而这条告警恰恰是唯一能告诉用户「刚才它不在」的东西。
+    """
+    if not _alert["text"]:
+        return
+    if _alert["tries"] > len(_ALERT_BACKOFF):
+        _alert.update(text="", oid=0)
+        _log("失联告警多次投递失败，先放弃（消息中心 outbox 里可查）", "warning")
+        return
+    now = int(time.time())
+    if now < _alert["next_ts"]:
+        return
+    _alert["next_ts"] = now + 30
+    try:
+        row = next((r for r in store.list_outbox(50) if r["id"] == _alert["oid"]), None)
+        if row is None or row["status"] == "done":
+            _alert.update(text="", oid=0)
+            return
+        if row["status"] in ("pending", "running"):
+            return
+        n = _alert["tries"]
+        _alert["tries"] = n + 1
+        _queue_alert(row["payload"].get("content") or _alert["text"])
+        _alert["next_ts"] = now + _ALERT_BACKOFF[min(n, len(_ALERT_BACKOFF)) - 1]
+        _log(f"失联告警第 {n + 1} 次重投（上次：{row['result'] or row['status']}）")
+    except Exception as e:
+        _log(f"失联告警重投失败: {e}", "warning")
+
+
+def _offline_alert(prev: dict, back: dict) -> None:
+    """重新上线后把失联空窗说清楚。
+
+    电脑重启/进程被杀期间机器人不在微信里，用户只能从「它没回消息」反推。
+    这里只在恢复后给自己发一条提醒（文件传输助手），不改自动登录、不碰会话权限。
+    """
+    try:
+        if not _settings().get("offline_alert", True):
+            return
+        last = int((prev or {}).get("ts") or 0)
+        now = int(time.time())
+        gap = now - last
+        if last and gap < _ALERT_GAP:
+            return
+        orphans = int((back or {}).get("outbox") or 0) + int((back or {}).get("todos") or 0)
+        if last:
+            span = "%s → %s" % (time.strftime("%m-%d %H:%M", time.localtime(last)),
+                                time.strftime("%m-%d %H:%M", time.localtime(now)))
+            head = "我重新上线了，中间断了 %d 分钟（%s）。" % (int(round(gap / 60.0)), span)
+        else:
+            head = "我刚上线，之前没有在线记录（电脑重启后一直没人登录）。"
+        tail = ("有 %d 条当时没发出去，已经退回队列重发。" % orphans) if orphans \
+            else "没发现积压没发出去的消息。"
+        msg = head + tail
+        _alert.update(text=msg, tries=1, next_ts=0)
+        _queue_alert(msg)
+        _log("失联告警已排队：%s" % msg)
+    except Exception as e:
+        _log(f"失联告警写入失败: {e}", "warning")
+
+
+def start(wx=None, logger=None, model_fn=None, reminder_ops=None,
+          ensure_window=None) -> None:
+    """启动桥接后台线程（幂等）。wx 用于发消息/读会话，model_fn 用于生成风格档案。
+
+    ensure_window 由 bot 注入：微信主窗最小化时 UIA 抓不到渲染区，收消息走本地库照常，
+    回消息却会静默失败甚至把全局 UI 锁冻住，所以每次驱动界面之前都还原一次。
+    """
+    global _wx, _logger, _model_fn, _reminder_ops, _ensure_window, _started
     with _start_lock:
         _wx = wx
         _logger = logger
         _model_fn = model_fn
         _reminder_ops = reminder_ops
+        if ensure_window is not None:
+            _ensure_window = ensure_window
         if _started:
             return
         _started = True
     try:
         store.init_db()
+        prev = store.get_heartbeat()          # 先取上一次心跳，才能算出这段空窗
         store.record_heartbeat(status="online", pid=os.getpid(), started_ts=int(time.time()))
+        back = store.reclaim_orphans()
+        if back.get("outbox") or back.get("todos"):
+            _log(f"上次进程遗留的任务已退回队列：补发 {back.get('outbox', 0)} 条、待办 {back.get('todos', 0)} 条")
+        _offline_alert(prev, back)
     except Exception as e:
         _log(f"初始化数据库失败: {e}", "warning")
     threading.Thread(target=_loop, name="AssistantBridge", daemon=True).start()
@@ -1397,6 +1482,8 @@ def _loop() -> None:
             store.add_online_seconds(delta)
             _process_todos()
             _process_outbox()
+            if tick % 10 == 0:
+                _retry_alert()
         except Exception as e:
             _log(f"桥接循环异常: {e}", "warning")
         time.sleep(3)
@@ -1454,6 +1541,8 @@ def _send(chat_name: str, content: str) -> bool:
     if _wx is None:
         return False
     try:
+        if _ensure_window is not None:
+            _ensure_window(f"助手补发给 {chat_name}")
         return bool(_wx.SendMsg(msg=content, who=chat_name))
     except Exception as e:
         _log(f"发送失败（{chat_name}）: {e}", "warning")

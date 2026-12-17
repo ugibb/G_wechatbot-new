@@ -1,0 +1,116 @@
+{
+  "name": "买菜与营养管家",
+  "version": "0.1.0",
+  "author": "内置（一号样板间）",
+  "description": "有状态的家庭采购/营养 Skill。①随口记缺货：微信里说「家里鸡蛋快没了」自动入库（TTL 自动消单，不用手动划掉）；②随口记动态：「老大有点积食」按成员存 7 天；③核心场景「/买菜」（/今天买什么、/买什么、/mc）强制输出【家里缺的】+【今天建议加购】+【为什么这么买】三段，理由跟家人具体状态绑定，忌口做输出后硬校验；三段内容排成一张「今日买菜单」小票图，气泡里只留一句口语；④空清单降级为盲盒推荐，断更不烂尾。辅助：/记缺、/状态、/清单（删/清）、/档案（目标/忌口/喜好）。数据只在本地 plugins/grocery/data/grocery.db，不入库不进 git。群聊需 @机器人 或该群开「不@也回复」才会触发。",
+  "entry": "main.py",
+  "hooks": [
+    "on_startup",
+    "on_incoming",
+    "augment_prompt"
+  ],
+  "timeouts": {
+    "on_incoming": 45,
+    "augment_prompt": 1.2,
+    "command": 60
+  },
+  "permissions": [
+    "发消息",
+    "读家庭档案"
+  ],
+  "settings_ui": {
+    "members": {
+      "label": "家庭成员",
+      "hint": "每行一个名字（如：老大、老二、全家）。随口记靠它把「老大积食」归到人身上",
+      "order": 0
+    },
+    "family_id": {
+      "label": "家庭标识",
+      "hint": "多个家庭/多套样板间时区分数据；一期固定 default_home",
+      "advanced": true,
+      "order": 1
+    },
+    "ttl_days": {
+      "label": "缺货有效期（天）",
+      "hint": "没提时间时，登记 N 天后自动消单；提了目标日期则按目标日期+2 天",
+      "advanced": true,
+      "order": 2
+    },
+    "event_ttl_days": {
+      "label": "动态衰减（天）",
+      "hint": "身体状态/饮食记录保留天数",
+      "advanced": true,
+      "order": 3
+    },
+    "nl": {
+      "label": "自然语言随口记"
+    },
+    "nl.enabled": {
+      "label": "开启随口记",
+      "hint": "命中预筛词才追问模型；关掉后只能用 /记缺、/状态",
+      "order": 1
+    },
+    "nl.keywords": {
+      "label": "预筛词",
+      "hint": "每行一项，消息里出现任一词才会走模型判断（省钱也防误记）",
+      "order": 2
+    },
+    "nl.min_chars": {
+      "label": "最短字数",
+      "hint": "低于此字数不判断（如单字「买」）",
+      "advanced": true,
+      "order": 3
+    },
+    "nl.max_chars": {
+      "label": "最长字数",
+      "hint": "过长的消息（转发、新闻）不判断",
+      "advanced": true,
+      "order": 4
+    },
+    "inject": {
+      "label": "日常聊天带家庭语境"
+    },
+    "inject.enabled": {
+      "label": "注入家庭备忘",
+      "hint": "命中预筛词时，把缺货/忌口/近期动态作为背景注进回复提示，不会原样念出来",
+      "order": 1
+    },
+    "inject.max_items": {
+      "label": "注入条数上限",
+      "advanced": true,
+      "order": 2
+    },
+    "plan": {
+      "label": "采购提案"
+    },
+    "plan.recommend_n": {
+      "label": "建议加购样数",
+      "hint": "「今天建议加购」推荐几样食材（2~4）",
+      "order": 1
+    },
+    "plan.taboo_retry": {
+      "label": "忌口违规时重写",
+      "hint": "输出里出现已登记忌口，会带纠正说明重生成一次；仍违规则剔除该行",
+      "order": 2
+    },
+    "receipt": {
+      "label": "执行回执（小票）"
+    },
+    "receipt.enabled": {
+      "label": "回执用图片小票",
+      "hint": "每次执行动作先发一张小票图（动作/品名/数量/计划/有效期/编号），再回一句口语。关掉后小票内容改成文字行式回执",
+      "order": 1
+    },
+    "receipt.plan": {
+      "label": "采购提案也出图",
+      "hint": "「今天买什么」回一张「今日买菜单」（家里缺的 / 今天建议加购 / 为什么这么买）再跟一句口语；关掉退回三段文字",
+      "order": 2
+    },
+    "receipt.width": {
+      "label": "小票宽度（像素）",
+      "hint": "默认 1080（小票是竖幅，宽越大手机上字越实）；只影响图片尺寸，不改内容",
+      "advanced": true,
+      "order": 3
+    }
+  }
+}

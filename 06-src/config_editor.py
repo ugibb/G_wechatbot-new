@@ -56,6 +56,7 @@ manual_stop_ts = 0.0  # 最近一次手动停止的时刻，守护线程在此�
 # 守护线程 20 秒一拍，若在本进程被 terminate、而 bot_process 句柄尚未清空的间隙里
 # 插进来，会把这次手动停止误判成意外退出，拉起一个抢不到单实例锁、随即退出的重复进程。
 MANUAL_STOP_GRACE = 45
+_boot_autostart_active = False  # 开机自启线程进行中，守护线程让位，避免双重拉起/消耗限套次数
 
 
 @app.route('/login', methods=['GET', 'POST'])
@@ -252,6 +253,8 @@ def _bot_supervisor():
     while True:
         time.sleep(20)
         try:
+            if _boot_autostart_active:
+                continue  # 开机自启负责此阶段的拉起与重试
             p = bot_process
             if p is None or p.poll() is None:
                 continue
@@ -269,6 +272,84 @@ def _bot_supervisor():
             start_bot()
         except Exception as _sup_err:
             app.logger.warning(f"bot 守护检查异常: {_sup_err}")
+
+
+# ---------- 开机/随项目自启：WebUI 起来后自动拉起微信与 bot ----------
+_WECHAT_EXE = r"C:\Program Files\Tencent\Weixin\Weixin.exe"
+_BOOT_BUDGET_S = 30 * 60     # 总预算：微信可能需要人工确认登录，给足等待
+_BOOT_RETRY_S = 30           # 每轮失败后的重试间隔
+_BOOT_HB_WAIT_S = 45         # 单轮等待心跳上限（bot 正常几秒内即发心跳）
+
+
+def _wechat_running():
+    for p in psutil.process_iter(['name']):
+        try:
+            if (p.info['name'] or '').lower() in ('weixin.exe', 'wechat.exe'):
+                return True
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return False
+
+
+def _bot_alive_by_heartbeat():
+    if (time.time() - last_heartbeat_time) >= HEARTBEAT_TIMEOUT or current_bot_pid is None:
+        return False
+    try:
+        return psutil.pid_exists(current_bot_pid)
+    except Exception:
+        return False
+
+
+def _boot_autostart():
+    """随项目自启：确保微信在跑，然后经 start_bot() 收口拉起 bot，以心跳为就绪信号。
+    微信未登录时 bot 会初始化失败即退，按间隔重试直到预算耗尽。"""
+    global _boot_autostart_active, bot_process
+    _boot_autostart_active = True
+    try:
+        time.sleep(10)  # 等 Flask 开始监听，心跳才进得来
+        if _bot_alive_by_heartbeat():
+            app.logger.info("[自启] bot 已在运行（心跳存活，如 WebUI 重启后的孤儿 bot），跳过自启")
+            return
+        if not _wechat_running():
+            if os.path.exists(_WECHAT_EXE):
+                # 经 cmd start 中转：cmd 立即退出，微信不挂在 WebUI 进程树下，
+                # Console 停止本项目时不会连带杀微信
+                subprocess.Popen(['cmd', '/c', 'start', '', _WECHAT_EXE])
+                app.logger.info("[自启] 微信未运行，已拉起 Weixin.exe，等待登录就绪")
+            else:
+                app.logger.warning(f"[自启] 未找到微信 {_WECHAT_EXE}，请手动启动并登录")
+        stop_mark = manual_stop_ts
+        deadline = time.time() + _BOOT_BUDGET_S
+        attempt = 0
+        while time.time() < deadline:
+            if manual_stop_ts != stop_mark:
+                app.logger.info("[自启] 检测到手动停止，放弃自启")
+                return
+            if _bot_alive_by_heartbeat():
+                app.logger.info("[自启] bot 心跳已存活（用户或守护已拉起），自启结束")
+                return
+            attempt += 1
+            app.logger.info(f"[自启] 第 {attempt} 次尝试启动 bot...")
+            start_bot()
+            hb_deadline = time.time() + _BOOT_HB_WAIT_S
+            while time.time() < hb_deadline:
+                if _bot_alive_by_heartbeat():
+                    app.logger.info("[自启] bot 心跳已收到，自启完成")
+                    return
+                if manual_stop_ts != stop_mark:
+                    app.logger.info("[自启] 检测到手动停止，放弃自启")
+                    return
+                time.sleep(3)
+            p = bot_process
+            if p is not None and p.poll() is not None:
+                app.logger.warning(f"[自启] bot 已退出 (code={p.returncode})，微信可能尚未就绪，{_BOOT_RETRY_S}s 后重试")
+                bot_process = None
+            time.sleep(_BOOT_RETRY_S)
+        app.logger.critical("[自启] 30 分钟内 bot 仍未就绪，放弃自启。请确认微信已登录后在页面手动 Start Bot")
+    except Exception as e:
+        app.logger.warning(f"[自启] 异常: {e}")
+    finally:
+        _boot_autostart_active = False
 
 
 @app.route('/bot_heartbeat', methods=['POST'])
@@ -513,6 +594,8 @@ if __name__ == '__main__':
     # 启动 bot 守护线程（意外退出自动拉起）
     import threading as _thr
     _thr.Thread(target=_bot_supervisor, name="BotSupervisor", daemon=True).start()
+    # 开机/随项目自启：WebUI 就绪后自动拉起微信与 bot（Console 托管入口）
+    _thr.Thread(target=_boot_autostart, name="BootAutostart", daemon=True).start()
 
     print("\033[32m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m")
     print("\033[32m✅ 微信助手 WebUI 启动成功！\033[0m")
