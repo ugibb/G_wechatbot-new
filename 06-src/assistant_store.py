@@ -143,7 +143,9 @@ CREATE TABLE IF NOT EXISTS outbox (
     payload   TEXT    NOT NULL DEFAULT '{}',
     status    TEXT    NOT NULL DEFAULT 'pending',
     result    TEXT    NOT NULL DEFAULT '',
-    done_ts   INTEGER
+    done_ts   INTEGER,
+    next_ts   INTEGER NOT NULL DEFAULT 0,
+    tries     INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status, id);
 
@@ -241,6 +243,9 @@ _MIGRATION_COLUMNS = [
     ("messages", "chat_wxid", "TEXT NOT NULL DEFAULT ''"),
     # legacy_seed / speaker 等留档侧标记。不能挪用 media_meta：那列会被媒体补写覆盖
     ("messages", "meta", "TEXT NOT NULL DEFAULT '{}'"),
+    # 发送队列退避：桌面不可用（锁屏/RDP 掉线）期间不算失败，压后重投
+    ("outbox", "next_ts", "INTEGER NOT NULL DEFAULT 0"),
+    ("outbox", "tries", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 
@@ -1186,14 +1191,16 @@ def create_outbox(kind: str, *, chat_name: str = "", payload: dict | None = None
 
 
 def claim_outbox(limit: int = 10) -> list[dict]:
+    """领取到期的待执行指令（退避未到点的 next_ts 行留着下轮再领）。"""
     init_db()
     con = _connect()
     try:
         rows = con.execute(
             "UPDATE outbox SET status='running'"
-            " WHERE id IN (SELECT id FROM outbox WHERE status='pending' ORDER BY id LIMIT ?)"
+            " WHERE id IN (SELECT id FROM outbox WHERE status='pending' AND next_ts<=?"
+            " ORDER BY id LIMIT ?)"
             " RETURNING *",
-            (limit,),
+            (int(time.time()), limit),
         ).fetchall()
         con.commit()
         out = []
@@ -1202,6 +1209,26 @@ def claim_outbox(limit: int = 10) -> list[dict]:
             d["payload"] = _json_loads(d["payload"], {})
             out.append(d)
         return out
+    finally:
+        con.close()
+
+
+def defer_outbox(oid: int, *, delay: int, result: str = "") -> bool:
+    """把这条任务退回队列、压后重试（不算终态失败）。
+
+    桌面不可用期间的发送失败属于「现在发不了」而不是「发错了」：微信侧要等有人把
+    会话桌面接回来才能绘制，所以保留内容、按退避重投，别让它像死信一样沉底。
+    """
+    init_db()
+    con = _connect()
+    try:
+        n = con.execute(
+            "UPDATE outbox SET status='pending', next_ts=?, tries=tries+1, result=?"
+            " WHERE id=? AND status='running'",
+            (int(time.time()) + max(5, int(delay)), result, oid),
+        ).rowcount
+        con.commit()
+        return bool(n)
     finally:
         con.close()
 

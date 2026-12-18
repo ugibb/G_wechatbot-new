@@ -2883,6 +2883,24 @@ def _probe_desktop(tag=''):
         return False
 
 
+def _queue_missed_reply(user_id, content, is_group=False):
+    """桌面不可用期间发不出的回复，退回助手补发队列（outbox）。
+
+    收消息走本地库不受影响，回消息却全静默失败——用户只能从「它没回」反推。
+    交给 outbox 按退避重投，等有人把会话桌面接回来就自动送达；放弃时机由队列判断。
+    """
+    try:
+        import assistant_store as _st
+        oid = _st.create_outbox("send", chat_name=user_id,
+                                payload={"content": content, "backfill": True,
+                                         "chat_type": "group" if is_group else "private"})
+        logger.info(f"这条回复没发出去，已存入补发队列 #{oid}——桌面恢复后自动送达")
+        return oid
+    except Exception as e:
+        logger.debug(f"补发队列写入失败: {e}")
+        return 0
+
+
 def send_reply(user_id, sender_name, username, original_merged_message, reply, is_system_message=False):
     """发送回复消息，可能分段发送，并管理发送标志。
     
@@ -2951,6 +2969,7 @@ def send_reply(user_id, sender_name, username, original_merged_message, reply, i
 
         # --- 发送混合消息队列 ---
         sent_parts = []
+        desktop_dead = False   # 连续失败且探测到没桌面 → 这段回复进补发队列，而不是丢掉
         for idx, (action_type, content) in enumerate(message_actions):
             if action_type == 'emoji':
                 # 表情包发送三次重试
@@ -3051,13 +3070,16 @@ def send_reply(user_id, sender_name, username, original_merged_message, reply, i
                         logger.warning(f"发送文本消息异常，尝试第 {attempt + 1} 次: {str(e)}")
                         _ensure_wechat_window(f"重试 {attempt + 1}")
                         if attempt == 2:
-                            _probe_desktop(f"发给 {user_id}")
+                            desktop_dead = not _probe_desktop(f"发给 {user_id}")
                     
                     if attempt < 2:  # 不是最后一次尝试
                         time.sleep(0.5)  # 短暂等待后重试
                 
                 if not success:
                     logger.error(f"文本消息发送失败，已重试3次: {content[:50]}...")
+                    if desktop_dead:
+                        _queue_missed_reply(user_id, content,
+                                            is_group=is_user_group_chat(username))
                 else:
                     sent_parts.append(content_clean)
 

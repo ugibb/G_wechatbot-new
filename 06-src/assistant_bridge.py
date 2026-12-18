@@ -36,8 +36,12 @@ _sent_times: list[float] = []
 # 失联告警（方案 C：只告警，不动自动登录、不碰会话权限）
 _ALERT_CHAT = "文件传输助手"   # 只发给自己，不惊动任何联系人
 _ALERT_GAP = 600              # 掉线 10 分钟以上才说，手动重启不刷屏
-_ALERT_BACKOFF = (60, 180, 300, 600, 900)   # 桌面不可用（锁屏/RDP 断开）时的重投间隔
-_alert: dict = {"text": "", "oid": 0, "tries": 0, "next_ts": 0}
+
+# 桌面不可用（锁屏 / RDP 会话断开）时的补发退避。告警和漏掉的回复都只靠 outbox
+# 这一张表活着：进程重启、看门狗自杀都不会把它们从内存里带走。
+_SEND_BACKOFF = (30, 60, 120, 300, 600, 900)   # 第 n 次失败后隔这么久再试
+_SEND_MAX_AGE = 7200                          # 超过 2 小时的回复已经不合时宜，不再补
+_DEAD_DESKTOP = ("screen grab", "抓不到屏幕", "桌面不可用", "no rendering", "会话不可用")
 
 # WxMessage.type（wxbot._TYPE_MAP + _classify 的产出）→ 消息中心用的类型词表。
 # 旧表漏了 emotion/file/location/recall，这四类以前全被兜成 text。
@@ -78,38 +82,32 @@ def _log(msg: str, level: str = "info") -> None:
 
 
 def _queue_alert(text: str) -> None:
-    _alert["oid"] = store.create_outbox("send", chat_name=_ALERT_CHAT, payload={"content": text})
+    store.create_outbox("send", chat_name=_ALERT_CHAT, payload={"content": text})
 
 
-def _retry_alert() -> None:
-    """告警自己也可能发不出去（锁屏、RDP 断开时桌面不可用）——退避重投，最多 6 次约半小时。
+def _dead_desktop(result: str) -> bool:
+    """区分「现在发不出去」和「这条内容有问题」——只有前者值得退避重投。"""
+    low = str(result or "").lower()
+    return any(m in low or m in str(result or "") for m in _DEAD_DESKTOP)
 
-    这段时间里桌面很可能已经回来了，而这条告警恰恰是唯一能告诉用户「刚才它不在」的东西。
+
+def _defer_send(item: dict, result: str) -> bool:
+    """桌面不可用导致的发送失败：压后退避重投，别把它记成终态失败。
+
+    等有人把会话桌面接回来（重连 RDP / 解锁）就能自动补上，用户看到的不再是永远沉默。
+    超过 2 小时的回复已经不合时宜，那时宁可让它失败在队列里可查。
     """
-    if not _alert["text"]:
-        return
-    if _alert["tries"] > len(_ALERT_BACKOFF):
-        _alert.update(text="", oid=0)
-        _log("失联告警多次投递失败，先放弃（消息中心 outbox 里可查）", "warning")
-        return
-    now = int(time.time())
-    if now < _alert["next_ts"]:
-        return
-    _alert["next_ts"] = now + 30
-    try:
-        row = next((r for r in store.list_outbox(50) if r["id"] == _alert["oid"]), None)
-        if row is None or row["status"] == "done":
-            _alert.update(text="", oid=0)
-            return
-        if row["status"] in ("pending", "running"):
-            return
-        n = _alert["tries"]
-        _alert["tries"] = n + 1
-        _queue_alert(row["payload"].get("content") or _alert["text"])
-        _alert["next_ts"] = now + _ALERT_BACKOFF[min(n, len(_ALERT_BACKOFF)) - 1]
-        _log(f"失联告警第 {n + 1} 次重投（上次：{row['result'] or row['status']}）")
-    except Exception as e:
-        _log(f"失联告警重投失败: {e}", "warning")
+    tries = int(item.get("tries") or 0)
+    age = int(time.time()) - int(item.get("ts") or 0)
+    if age > _SEND_MAX_AGE or tries >= len(_SEND_BACKOFF):
+        return False
+    delay = _SEND_BACKOFF[tries]
+    if not store.defer_outbox(item["id"], delay=delay,
+                              result="桌面不可用，%d 秒后重投（第 %d 次）" % (delay, tries + 1)):
+        return False
+    _log("发送通道暂不可用，已压后重投 #%s（%ds 后第 %d 次）：%s"
+         % (item["id"], delay, tries + 1, str(item.get("payload", {}).get("content") or "")[:24]))
+    return True
 
 
 def _offline_alert(prev: dict, back: dict) -> None:
@@ -136,7 +134,6 @@ def _offline_alert(prev: dict, back: dict) -> None:
         tail = ("有 %d 条当时没发出去，已经退回队列重发。" % orphans) if orphans \
             else "没发现积压没发出去的消息。"
         msg = head + tail
-        _alert.update(text=msg, tries=1, next_ts=0)
         _queue_alert(msg)
         _log("失联告警已排队：%s" % msg)
     except Exception as e:
@@ -1482,8 +1479,6 @@ def _loop() -> None:
             store.add_online_seconds(delta)
             _process_todos()
             _process_outbox()
-            if tick % 10 == 0:
-                _retry_alert()
         except Exception as e:
             _log(f"桥接循环异常: {e}", "warning")
         time.sleep(3)
@@ -1537,16 +1532,19 @@ def _refresh_self_info() -> None:
         pass
 
 
-def _send(chat_name: str, content: str) -> bool:
+def _send(chat_name: str, content: str) -> tuple[bool, str]:
+    """发一条文本，返回 (是否成功, 失败原因)。原因要能区分「桌面没回来」和「这条发不出去」。"""
     if _wx is None:
-        return False
+        return False, "发送通道未就绪"
     try:
         if _ensure_window is not None:
             _ensure_window(f"助手补发给 {chat_name}")
-        return bool(_wx.SendMsg(msg=content, who=chat_name))
+        if _wx.SendMsg(msg=content, who=chat_name):
+            return True, ""
+        return False, "微信未确认送达"
     except Exception as e:
         _log(f"发送失败（{chat_name}）: {e}", "warning")
-        return False
+        return False, str(e)
 
 
 def _process_todos() -> None:
@@ -1555,7 +1553,8 @@ def _process_todos() -> None:
         if not content:
             store.mark_todo_failed(todo["id"])
             continue
-        if _send(todo["chat_name"], content):
+        sent, why = _send(todo["chat_name"], content)
+        if sent:
             _sent_times.append(time.time())
             source = "edited" if todo.get("final_content") and todo["final_content"] != todo["suggest"] else "confirmed"
             mid = store.record_message(todo["chat_name"], "out", content,
@@ -1566,7 +1565,7 @@ def _process_todos() -> None:
             _log(f"待办 #{todo['id']} 已发送（{todo['chat_name']}）")
         else:
             store.mark_todo_failed(todo["id"])
-            _log(f"待办 #{todo['id']} 发送失败，已退回待处理", "warning")
+            _log(f"待办 #{todo['id']} 发送失败，已退回待处理：{why}", "warning")
 
 
 def _process_outbox() -> None:
@@ -1589,6 +1588,8 @@ def _process_outbox() -> None:
                 ok, result = False, f"未知指令：{kind}"
         except Exception as e:
             ok, result = False, str(e)
+        if not ok and kind == "send" and _dead_desktop(result) and _defer_send(item, str(result)):
+            continue
         store.complete_outbox(item["id"], ok=ok, result=str(result))
 
 
@@ -1598,10 +1599,12 @@ def _cmd_send(item: dict) -> tuple[bool, str]:
     content = str(payload.get("content") or "").strip()
     if not chat_name or not content:
         return False, "缺少联系人或内容"
-    if not _send(chat_name, content):
-        return False, "微信发送失败"
+    sent, why = _send(chat_name, content)
+    if not sent:
+        return False, why or "微信发送失败"
     _sent_times.append(time.time())
-    mid = store.record_message(chat_name, "out", content, chat_type="private")
+    mid = store.record_message(chat_name, "out", content,
+                               chat_type=payload.get("chat_type") or "private")
     store.record_reply(chat_name, content, source="manual", model="", message_id=mid)
     return True, "已发送"
 
