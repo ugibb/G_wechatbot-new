@@ -10,12 +10,17 @@
 # For any further details regarding the license, please refer to the LICENSE file.
 # ***********************************************************************
 
+# 密钥外置：下面凡是对外的 API Key / 口令，真值都放 06-src/.env（已 gitignore），
+# 文件末尾的 secrets_env.apply(globals()) 会在本模块执行完之前把它们补进来。
+# 留空 = 用 .env；在这里手填真值 = 以手填为准（WebUI 保存也只会写回空串，不会漏密钥）。
+import secrets_env
+
 # 用户列表(请配置要和bot说话的账号的微信昵称！)
 # 例如：LISTEN_LIST = [['微信名1', '角色1'],['微信名2', '角色2']]
 LISTEN_LIST = [['用户A', '抽象的女的'], ['群B', '抽象的女的'], ['用户D', '抽象的女的'], ['微信团队', '抽象的女的'], ['文件传输助手', '抽象的女的'], ['群C', '抽象的女的']]
 
 # DeepSeek API 配置
-DEEPSEEK_API_KEY = 'YOUR_API_KEY'
+DEEPSEEK_API_KEY = ''
 # DeepSeek 官方 API
 DEEPSEEK_BASE_URL = 'https://api.deepseek.com'
 # 官方API的V3模型
@@ -33,7 +38,7 @@ TEMPERATURE = 0.7
 #   MOONSHOT_BASE_URL = 'https://api.deepseek.com'
 #   MOONSHOT_MODEL = 'deepseek-flash'
 #   下面这个 API Key 填 DeepSeek 官方 Key（与 Chat 的 DEEPSEEK_API_KEY 可以不同）
-MOONSHOT_API_KEY = 'YOUR_API_KEY'
+MOONSHOT_API_KEY = ''
 MOONSHOT_BASE_URL = 'https://api.deepseek.com'
 MOONSHOT_MODEL = 'deepseek-flash'
 MOONSHOT_TEMPERATURE = 0.5
@@ -119,7 +124,7 @@ GROUP_KEYWORD_REPLY_IGNORE_PROBABILITY = True
 
 # 登录配置编辑器设置
 ENABLE_LOGIN_PASSWORD = False
-LOGIN_PASSWORD = 'YOUR_PASSWORD'
+LOGIN_PASSWORD = ''
 PORT = 5000
 
 # 文字指令识别开关
@@ -171,7 +176,7 @@ WEB_SEARCH_RESULT_COUNT = 6
 WEB_FETCH_PAGE_COUNT = 2
 ONLINE_BASE_URL = 'https://api.deepseek.com'
 ONLINE_MODEL = 'deepseek-flash'
-ONLINE_API_KEY = 'YOUR_API_KEY'
+ONLINE_API_KEY = ''
 ONLINE_API_TEMPERATURE = 0.5
 ONLINE_API_MAX_TOKEN = 2000
 SEARCH_DETECTION_PROMPT = '是否需要查询今天的天气、最新的新闻事件、特定网站的内容、股票价格、特定人物的最新动态、歌词、小说情节、游戏内容、网络热梗、历史信息等'
@@ -200,7 +205,7 @@ REMOVE_PARENTHESES = False
 ENABLE_ASSISTANT_MODEL = True
 ASSISTANT_BASE_URL = 'https://api.deepseek.com'
 ASSISTANT_MODEL = 'deepseek-flash'
-ASSISTANT_API_KEY = 'YOUR_API_KEY'
+ASSISTANT_API_KEY = ''
 ASSISTANT_TEMPERATURE = 0.2
 ASSISTANT_MAX_TOKEN = 1000
 USE_ASSISTANT_FOR_MEMORY_SUMMARY = True
@@ -224,3 +229,7 @@ VIDEO_AUTO_FETCH = True
 VIDEO_FETCH_PRIVATE = True
 VIDEO_FETCH_GROUP = False
 VIDEO_FETCH_DELAY = 8
+
+
+# ===== 密钥外置：留空项由 06-src/.env 顶上（本行必须在文件最后）=====
+secrets_env.apply(globals())

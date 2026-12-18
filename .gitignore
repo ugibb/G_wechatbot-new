@@ -52,3 +52,11 @@ release-*.md
 06-src/plugins/*/data/
 06-src/plugins/*/state.json
 06-src/plugins/*/logs/
+
+# 真实密钥外置（模板 .env.example 才入库）
+.env
+.env.*
+!.env.example
+06-src/.env
+06-src/.env.*
+!06-src/.env.example
