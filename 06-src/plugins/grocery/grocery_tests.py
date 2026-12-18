@@ -155,6 +155,14 @@ try:
           P._plan_names(["铁棍山药、排骨（炖汤）、菠菜"]))
     check("占位句不当食材", P._plan_names(["（这次没找到合适的搭配，先按上面缺的买）"]) == [])
     check("超长行不当食材", P._plan_names(["这是一句远远超过十二个字的说明文字不该进明细"]) == [])
+    check("加购解析出品名+属性",
+          P.plan_suggest(["- 铁棍山药（粉糯蒸着吃）、白萝卜（炖汤解腻）、基围虾"]) ==
+          [{"name": "铁棍山药", "tag": "粉糯蒸着吃"}, {"name": "白萝卜", "tag": "炖汤解腻"},
+           {"name": "基围虾", "tag": ""}], P.plan_suggest(["- 铁棍山药（粉糯蒸着吃）、白萝卜（炖汤解腻）、基围虾"]))
+    check("模型漏写属性时不替它编", P.plan_suggest(["番茄"]) == [{"name": "番茄", "tag": ""}],
+          P.plan_suggest(["番茄"]))
+    check("同名只留第一次，别出现两种写法", len(P.plan_suggest(["排骨、排骨（炖汤）"])) == 1,
+          P.plan_suggest(["排骨、排骨（炖汤）"]))
 
     # ------------------------------------------------------------ 2. 采购单数据
     core = new_core(Path(tmp) / "db", llm=FixedLLM(PLAN_TEXT))
@@ -174,6 +182,30 @@ try:
     check("备注区给 5 行排版位", rec["note_lines"] == 5, rec.get("note_lines"))
     check("余量参数只在小票", "缺 4 样" in rec["footer"] and "建议加 3 样" in rec["footer"], rec["footer"])
 
+    # ---------------------------------------------------- 2b. 手撕小票的 4 个视觉锚点
+    sc = P.scene()
+    check("顶部轻标签跟着星期走", rec["scene_tag"] == sc["tag"] and rec["est_minutes"] == sc["est_minutes"],
+          (rec.get("scene_tag"), rec.get("est_minutes"), sc))
+    check("标签是「季节+节奏」不是裸日期",
+          rec["scene_tag"].endswith("版") and any(w in rec["scene_tag"] for w in ("快手", "放松", "慢炖")),
+          rec["scene_tag"])
+    check("周末改慢炖、工作日改快手",
+          P.scene(datetime.datetime(2026, 12, 19))["est_minutes"] == 45
+          and P.scene(datetime.datetime(2026, 12, 21))["est_minutes"] == 20)
+    check("缺的用空心圈、加购用加号",
+          [g.get("kind") for g in rec["groups"]] == ["need", "plus"], rec["groups"])
+    check("加购带 4~6 字属性微标签",
+          [i.get("tag") for i in rec["groups"][1]["items"]] == ["", "炖汤", ""], rec["groups"][1]["items"])
+    check("理由区包灰底色块", rec["note_block"] is True, rec.get("note_block"))
+    today_core = new_core(Path(tmp) / "db_due")
+    today_core.add_items("豆腐 今天")
+    trec = P.receipt_plan(today_core.context(), PLAN_TEXT, today_core.clock())
+    due = [i for g in trec["groups"] for i in g["items"] if i.get("urgent")]
+    check("今天该买的标「今日必买」并走加急描边",
+          len(due) == 1 and due[0]["name"].startswith("豆腐") and due[0]["tag"] == "今日必买", due)
+    check("非加急项不落进橙红区",
+          all(not i.get("urgent") for g in rec["groups"] for i in g["items"]), rec["groups"])
+
     empty_core = new_core(Path(tmp) / "db_empty")
     rec2 = P.receipt_plan(empty_core.context(), EMPTY_PLAN)
     check("空清单盲盒也出单", rec2 and [g["label"] for g in rec2["groups"]] == ["今天建议加购"],
@@ -190,7 +222,13 @@ try:
         pw, ph = im.size
     check("手机分辨率：宽按设置出图", pw == 1080, (pw, ph))
     check("提案小票是竖幅", ph / pw >= 4.0 / 3.0, "%.2f" % (ph / pw))
+    check("带加急描边的票照常渲染", Path(RC.render(trec, Path(tmp) / "urgent.png", width=1080)).exists())
     plain = RC.plain_text(rec)
+    check("降级文字带顶部轻标签", rec["scene_tag"] in plain.split("\n")[0], plain.split("\n")[0])
+    check("降级文字保留 ○ 与 + 的来源区分",
+          any(l.startswith("○ ") for l in plain.split("\n")) and any(l.startswith("+ ") for l in plain.split("\n")),
+          plain)
+    check("降级文字带属性微标签", "排骨（炖汤）" in plain, plain)
     check("降级文字保留两组小标题", "家里缺的（4 样）" in plain and "今天建议加购（3 样）" in plain, plain)
     check("降级文字保留理由与汇总", "山药排骨汤" in plain and "过期自动划掉" in plain, plain)
     for it in rec["groups"][0]["items"] + rec["groups"][1]["items"]:
@@ -219,6 +257,27 @@ try:
     check("plan_reply 交齐三层", set(res) == {"text", "say", "receipt"} and res["receipt"], sorted(res))
     check("出图时气泡不念三段", "【家里缺的】" not in res["say"], res["say"])
     check("一次提案只问一次模型", core2._llm.calls == 1, core2._llm.calls)
+
+    # ------------------------------------------------ 5b. 近 5 天不重样（去重名单闭环）
+    check("出方案后加购菜自动留痕",
+          set(core2.store.recent_plan_items(core2.family_id)) == {"铁棍山药", "排骨", "菠菜"},
+          core2.store.recent_plan_items(core2.family_id))
+    check("同名只留最近一次，表不会长",
+          core2.store.log_plan_items(["排骨"], core2.family_id) == 1
+          and core2.store.recent_plan_items(core2.family_id).count("排骨") == 1,
+          core2.store.recent_plan_items(core2.family_id))
+    with core2.store._lock, core2.store._connect() as con:
+        con.execute("UPDATE grocery_plan_log SET created_ts=? WHERE item_name='菠菜'",
+                    (core2.store._now() - 9 * 86400,))
+    check("超过 5 天的推荐不再算重复", "菠菜" not in core2.store.recent_plan_items(core2.family_id),
+          core2.store.recent_plan_items(core2.family_id))
+    check("上下文层带回去重名单",
+          set(core2.context()["recent_5d"]) == {"铁棍山药", "排骨"}, core2.context()["recent_5d"])
+    sysq = P.plan_system(core2.context(), recommend_n=3)
+    check("提案 prompt 写进今天调性", "今天这张单的调性" in sysq and P.scene()["tag"] in sysq, sysq[:200])
+    check("提案 prompt 硬禁重复推荐", "近 5 天已经推荐过" in sysq and "铁棍山药" in sysq)
+    check("提案 prompt 禁营养学废话", "严禁营养学正确废话" in sysq and "营养均衡" in sysq)
+    check("提案 prompt 要求属性微标签", "4~6 个字的属性" in sysq)
 
     junk = new_core(Path(tmp) / "db3", llm=FixedLLM("今天随便吃点就行"))
     seed_items(junk)

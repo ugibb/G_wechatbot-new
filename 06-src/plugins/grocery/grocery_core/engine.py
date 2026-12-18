@@ -151,7 +151,19 @@ class GroceryCore:
                 hit = [w for w in ctx["taboos"] if w and w in text]
         if hit:
             text = _drop_lines(text, hit)
-        return _fill_empty(text)
+        text = _fill_empty(text)
+        self._log_plan(text)
+        return text
+
+    def _log_plan(self, text) -> None:
+        """把这次推荐的加购菜记进去重名单——「近 5 天不重样」靠这条留痕才成立。"""
+        try:
+            names = [x["name"] for x in
+                     P.plan_suggest(P._real_lines(P.plan_sections(text).get("【今天建议加购】")))]
+            if names:
+                self.store.log_plan_items(names, family_id=self.family_id)
+        except Exception:
+            pass
 
     def _plain_plan(self, ctx):
         """无模型可用/生成失败的兜底：只报缺货，不编推荐理由。"""
