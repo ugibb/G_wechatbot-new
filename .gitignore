@@ -60,3 +60,7 @@ release-*.md
 06-src/.env
 06-src/.env.*
 !06-src/.env.example
+
+# 真实监听名单与本地配置，不再入库（模板：06-src/config.example.py）
+06-src/config.py
+06-src/config.py.lock

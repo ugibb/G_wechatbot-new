@@ -18,8 +18,33 @@ from pathlib import Path
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 
+# 外置的敏感项。Web 侧读取配置时要按这个名单补真值，写文件时也按这个名单拒绝把
+# .env 的值回抄进 config.py（否则密钥又会回到可提交的文件里）。
+SECRET_KEYS = (
+    "DEEPSEEK_API_KEY", "MOONSHOT_API_KEY", "ONLINE_API_KEY",
+    "ASSISTANT_API_KEY", "FORUM_API_KEY", "LOGIN_PASSWORD", "ALAPI_TOKEN",
+)
+
 # 历史占位符：这些等于没填，让 .env 顶上
-_BLANKS = {"", "your_api_key", "your_password", "your-api-key", "sk-xxx", "YOUR_KEY"}
+_BLANKS = {"", "your_api_key", "your_password", "your-api-key", "sk-xxx", "your_key"}
+
+
+def is_blank(val) -> bool:
+    return isinstance(val, str) and val.strip().lower() in _BLANKS
+
+
+def effective(cfg: dict) -> dict:
+    """给 parse_config 的结果补上 .env 里的密钥（只补空/占位符项）。
+
+    Web 侧全是按文件文本读配置的，密钥外置后不补这一步，页面会误报「API Key 是空的」。
+    """
+    data = read_env_file()
+    out = dict(cfg or {})
+    for k in SECRET_KEYS:
+        v = data.get(k)
+        if v and is_blank(out.get(k, "")):
+            out[k] = v
+    return out
 
 
 def _strip_quote(v: str) -> str:
@@ -65,7 +90,7 @@ def apply(ns: dict, path: Path | None = None) -> list:
         cur = ns[k]
         if not isinstance(cur, str):
             continue
-        if cur.strip().lower() in _BLANKS:
+        if is_blank(cur):
             ns[k] = v
             filled.append(k)
     return filled

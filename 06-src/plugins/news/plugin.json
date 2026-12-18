@@ -8,7 +8,7 @@
   "timeouts": {"command": 30},
   "permissions": ["发消息", "联网"],
   "settings_ui": {
-    "alapi_token": {"label": "ALAPI Token", "hint": "在 alapi.cn 免费注册后，从控制台获取", "advanced": true, "order": 1},
+    "alapi_token": {"label": "ALAPI Token", "hint": "在 alapi.cn 免费注册后，从控制台获取；留空则读 06-src/.env 的 ALAPI_TOKEN", "advanced": true, "order": 1},
     "num": {"label": "默认条数", "hint": "/新闻 不带数字时的条数（1~15）", "advanced": true, "order": 2},
     "cache_ttl": {"label": "结果缓存（秒）", "hint": "同一天内重复触发不重复请求接口", "advanced": true, "order": 3},
     "push": {"label": "每日早报推送"},

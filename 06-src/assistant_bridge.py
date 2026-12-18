@@ -42,6 +42,11 @@ _ALERT_GAP = 600              # 掉线 10 分钟以上才说，手动重启不�
 _SEND_BACKOFF = (30, 60, 120, 300, 600, 900)   # 第 n 次失败后隔这么久再试
 _SEND_MAX_AGE = 7200                          # 超过 2 小时的回复已经不合时宜，不再补
 _DEAD_DESKTOP = ("screen grab", "抓不到屏幕", "桌面不可用", "no rendering", "会话不可用")
+# 宿主看门狗在 UI 卡满 180s 时直接自杀重启，会把整个 bot 拖瘫。补发自己先在 45s 撒手，
+# 把「卡住」变「这次没发出去」，退避重投的账才轮得到我们来算。通道未就绪同理：启动头几秒
+# wx 还没挂上，这时判死等于把刚重启回来的补发回复丢掉。
+_SEND_WAIT = 45
+_STUCK_UI = ("发送超时", "通道未就绪")
 
 # WxMessage.type（wxbot._TYPE_MAP + _classify 的产出）→ 消息中心用的类型词表。
 # 旧表漏了 emotion/file/location/recall，这四类以前全被兜成 text。
@@ -102,8 +107,9 @@ def _defer_send(item: dict, result: str) -> bool:
     if age > _SEND_MAX_AGE or tries >= len(_SEND_BACKOFF):
         return False
     delay = _SEND_BACKOFF[tries]
+    why = str(result or "").strip()[:40] or "桌面不可用"
     if not store.defer_outbox(item["id"], delay=delay,
-                              result="桌面不可用，%d 秒后重投（第 %d 次）" % (delay, tries + 1)):
+                              result="%s，%d 秒后重投（第 %d 次）" % (why, delay, tries + 1)):
         return False
     _log("发送通道暂不可用，已压后重投 #%s（%ds 后第 %d 次）：%s"
          % (item["id"], delay, tries + 1, str(item.get("payload", {}).get("content") or "")[:24]))
@@ -1547,13 +1553,43 @@ def _send(chat_name: str, content: str) -> tuple[bool, str]:
         return False, str(e)
 
 
+def _send_guarded(chat_name: str, content: str) -> tuple[bool, str]:
+    """限时等待一次 UI 发送，返回 (是否成功, 失败原因)。
+
+    wxauto 一旦卡在 UI 上（微信正忙、弹窗遮挡、会话切换没回音）就不返回，撑到 180s 会
+    触发宿主看门狗自杀。这里把调用丢进 daemon 线程自己掐表：超时即撒手，卡死的那次留在
+    线程里自生自灭，最多浪费一次 UI 操作，不会带走整个进程。
+    """
+    box: dict = {}
+
+    def _run():
+        try:
+            box["ok"], box["why"] = _send(chat_name, content)
+        except Exception as e:
+            box["ok"], box["why"] = False, str(e)
+
+    t = threading.Thread(target=_run, name="assistant-send", daemon=True)
+    t.start()
+    t.join(_SEND_WAIT)
+    if t.is_alive():
+        _log(f"发送阻塞超过 {_SEND_WAIT}s，已放弃本次（{chat_name}）", "warning")
+        return False, f"发送超时（{_SEND_WAIT}s）"
+    return bool(box.get("ok")), str(box.get("why") or "")
+
+
+def _retryable_send(result: str) -> bool:
+    """值得压后重投的失败：桌面没回来、UI 卡住、通道还没就绪。送达存疑的不算。"""
+    low = str(result or "").lower()
+    return _dead_desktop(result) or any(m in low or m in str(result or "") for m in _STUCK_UI)
+
+
 def _process_todos() -> None:
     for todo in store.claim_passed_todos():
         content = (todo.get("final_content") or todo.get("suggest") or "").strip()
         if not content:
             store.mark_todo_failed(todo["id"])
             continue
-        sent, why = _send(todo["chat_name"], content)
+        sent, why = _send_guarded(todo["chat_name"], content)
         if sent:
             _sent_times.append(time.time())
             source = "edited" if todo.get("final_content") and todo["final_content"] != todo["suggest"] else "confirmed"
@@ -1611,7 +1647,7 @@ def _process_outbox() -> None:
                 ok, result = False, f"未知指令：{kind}"
         except Exception as e:
             ok, result = False, str(e)
-        if not ok and kind == "send" and _dead_desktop(result) and _defer_send(item, str(result)):
+        if not ok and kind == "send" and _retryable_send(result) and _defer_send(item, str(result)):
             continue
         store.complete_outbox(item["id"], ok=ok, result=str(result))
 
@@ -1622,7 +1658,7 @@ def _cmd_send(item: dict) -> tuple[bool, str]:
     content = str(payload.get("content") or "").strip()
     if not chat_name or not content:
         return False, "缺少联系人或内容"
-    sent, why = _send(chat_name, content)
+    sent, why = _send_guarded(chat_name, content)
     if not sent:
         return False, why or "微信发送失败"
     _sent_times.append(time.time())
