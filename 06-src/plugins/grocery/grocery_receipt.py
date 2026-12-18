@@ -230,7 +230,8 @@ def render(receipt, out_path, width=1080):
 
         # 明细区：一组明细可带小标题（采购单要分「家里缺的 / 今天建议加购」）
         grp_f = F["bold"](26 * v)
-        for g in groups:
+        glist = [g for g in groups if [i for i in (g.get("items") or []) if str(i.get("name") or "").strip()]]
+        for gi, g in enumerate(glist):
             gitems = [i for i in (g.get("items") or []) if str(i.get("name") or "").strip()]
             if not gitems:
                 continue
@@ -279,23 +280,26 @@ def render(receipt, out_path, width=1080):
                 for i, ln in enumerate(lines):
                     dr.text((dot_x, y + i * 44 * v), ln, font=val_f, fill=_INK)
                 y += 54 * v + (len(lines) - 1) * 44 * v
-            y += 8 * v
+            # 组间要比行间的呼吸更宽，否则两组明细糊成一整列
+            y += 8 * v if gi == len(glist) - 1 else 30 * v
 
         # 理由区：灰底色块把它和清单彻底分开——先扫清单，余光看批注
         if note:
             fnt = F["regular"](28 * v)
             lines = _wrap(dr, note, fnt, paper_w - 2 * (pad + 20 * s), max_lines=note_lines)
             box_h = 40 * v + len(lines) * 44 * v
-            if rec.get("note_block"):
-                dr.rounded_rectangle([pad - 14 * s, y - 6 * v, paper_w - pad + 14 * s,
-                                      y - 6 * v + box_h], radius=int(12 * s), fill=_BLOCK)
+            block = bool(rec.get("note_block"))
+            top = y - 6 * v
+            if block:
+                dr.rounded_rectangle([pad - 14 * s, top, paper_w - pad + 14 * s, top + box_h],
+                                     radius=int(12 * s), fill=_BLOCK)
             else:
                 _dashed(dr, pad, paper_w - pad, y, 10 * s, 2 * s, _LINE)
             y += 16 * v
             for i, ln in enumerate(lines):
-                dr.text((pad + 20 * s if rec.get("note_block") else pad, y + i * 44 * v),
-                        ln, font=fnt, fill=_INK)
-            y += box_h - 24 * v
+                dr.text((pad + 20 * s if block else pad, y + i * 44 * v), ln, font=fnt, fill=_INK)
+            # 色块是有面积的实体，收尾必须落在块外再留一段气口；老版式（虚线分隔）行为不变
+            y = top + box_h + 26 * v if block else y + box_h - 24 * v
 
         if footer:
             _dashed(dr, pad, paper_w - pad, y, 10 * s, 2 * s, _LINE)

@@ -209,11 +209,14 @@ def _safe_opener(text):
 
 
 # ---------------- 标准回执（小票数据，参数只进这里） ----------------
-def rid(now, tag="MC"):
-    """凭据编号：小票上有编号，读起来才像「真的被执行了一次」。"""
+def rid(now, tag="MC", seed=""):
+    """凭据编号：小票上有编号，读起来才像「真的被执行了一次」。
+
+    seed 带本次内容——同一秒连出两张不同的票（比如连发两次 /买菜）不该撞同一个号。
+    """
     import hashlib
     now = _ts(now)
-    h = hashlib.md5(("%s%.6f" % (tag, now.timestamp())).encode("utf-8")).hexdigest()[:3].upper()
+    h = hashlib.md5(("%s%.6f%s" % (tag, now.timestamp(), seed)).encode("utf-8")).hexdigest()[:3].upper()
     return "%s-%s-%s" % (tag, now.strftime("%m%d"), h)
 
 
@@ -396,8 +399,10 @@ def receipt_plan(ctx, text, now=None):
         td = (i.get("target_date") or "")[:10]
         label = _day_label(td, now) if td else ""
         urgent = label == "今天"
+        # 「常规补货」这类废话标签一律留白：三行一样的字既不传递信息，又把视线从
+        # 真正要盯的「今日必买」上拉开。右侧只写有区别的东西。
         missing.append({"name": i["item_name"] + (" " + i["quantity"] if i.get("quantity") else ""),
-                        "tag": "今日必买" if urgent else ("%s买" % label if label else "常规补货"),
+                        "tag": "今日必买" if urgent else ("%s买" % label if label else ""),
                         "urgent": urgent,
                         "date": td[5:] if (label and not urgent) else ""})
     added = plan_suggest(_real_lines(secs.get("【今天建议加购】")))
@@ -410,15 +415,16 @@ def receipt_plan(ctx, text, now=None):
     if added:
         groups.append({"label": "今天建议加购", "kind": "plus", "items": added})
     rec = {"action": "已配好", "title": "今日买菜单", "time": _stamp(now),
-           "rid": rid(now, "PL"), "groups": groups, "note_lines": 5,
+           "rid": rid(now, "PL", "、".join([i["name"] for i in missing + added])),
+           "groups": groups, "note_lines": 5,
            "scene_tag": sc["tag"], "est_minutes": sc["est_minutes"], "note_block": True}
     if why:
         rec["note"] = "为什么这么买：" + why
     dated = [i for i in (ctx.get("items") or []) if i.get("target_date")]
     foot = ["缺 %d 样" % len(missing), "建议加 %d 样" % len(added)]
     if dated:
-        foot.append("%d 样按你定的日子买" % len(dated))
-    foot.append("过期自动划掉，不用手动清")
+        foot.append("%d 样标了你定的日子" % len(dated))
+    # 「过期自动划掉」这类长期承诺每张票重复一遍就是噪音，只在清单文字里说一次
     rec["footer"] = "｜".join(foot)
     return rec
 

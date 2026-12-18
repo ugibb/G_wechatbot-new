@@ -46,10 +46,10 @@
         padding:9px 20px;flex:none}
   .hot{font-size:33px;font-weight:700;color:var(--hot);border:3px solid var(--hot);
        border-radius:12px;padding:6px 18px;flex:none}
-  .note{background:var(--block);border-radius:18px;padding:30px 30px;margin-top:18px;
+  .note{background:var(--block);border-radius:18px;padding:30px 30px;margin-top:39px;
         font-size:42px;line-height:66px;color:var(--ink)}
-  .foot{font-size:36px;color:var(--gray);line-height:57px;padding:24px 0 40px}
-  .gap{height:12px}
+  .foot{font-size:36px;color:var(--gray);line-height:57px;padding:0 0 64px}
+  .gap{height:45px}
   .bar{width:1080px;display:flex;gap:14px;align-items:center;font-family:monospace;font-size:14px;color:#5b6672}
   .bar button{font:inherit;padding:6px 14px;border:1px solid #cbd3da;background:#fff;border-radius:8px;cursor:pointer}
 </style>
@@ -71,9 +71,9 @@ const RECEIPT = {
   scene_tag: "冬日放松版", est_minutes: 30, note_block: true,
   groups: [
     { label: "家里缺的", kind: "need", items: [
-      { name: "猪肉", tag: "常规补货" },
-      { name: "鸡蛋", tag: "常规补货" },
-      { name: "牛奶", tag: "常规补货" },
+      { name: "猪肉" },
+      { name: "鸡蛋" },
+      { name: "牛奶" },
       { name: "鸡翅", tag: "今日必买", urgent: true }
     ]},
     { label: "今天建议加购", kind: "plus", items: [
@@ -83,7 +83,7 @@ const RECEIPT = {
     ]}
   ],
   note: "为什么这么买：周五了，鸡翅买回来用酱腌上，明天烤正合适；猪肉配冬笋炒一盘，西兰花白灼五分钟就上桌，红薯扔烤箱里当饭后甜口，三十分钟全搞定。牛奶鸡蛋记得顺手补齐。",
-  footer: "缺 4 样｜建议加 3 样｜1 样按你定的日子买｜过期自动划掉，不用手动清"
+  footer: "缺 4 样｜建议加 3 样｜1 样标了你定的日子"
 };
 
 const MARKS = { need: "○", plus: "+" };
@@ -93,7 +93,8 @@ function esc(s){ return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({
 
 function tagCell(it){
   if (it.urgent) return `<span class="hot">${esc(it.tag)}</span>`;
-  if (it.kind === "plus" && it.tag) return `<span class="chip">${esc(it.tag)}</span>`;
+  if (!it.tag) return "";                       // 没区别就不占位，右侧留白
+  if (it.kind === "plus") return `<span class="chip">${esc(it.tag)}</span>`;
   return `<span class="tag">${esc(it.tag)}</span>`;
 }
 
