@@ -171,7 +171,7 @@ try:
     check("采购单有小票抬头", rec and rec["title"] == "今日买菜单" and rec["action"] == "已配好",
           rec and rec.get("title"))
     check("编号用 PL 前缀", rec["rid"].startswith("PL-"), rec["rid"])
-    check("分两组明细", [g["label"] for g in rec["groups"]] == ["家里缺的", "今天建议加购"], rec["groups"])
+    check("分两组明细", [g["label"] for g in rec["groups"]] == ["家里缺的（你记下的）", "今天顺手加购（为你配齐）"], rec["groups"])
     check("缺的组取库里的 4 样", len(rec["groups"][0]["items"]) == 4, rec["groups"][0]["items"])
     want = (core.clock() + datetime.timedelta(days=1)).strftime("%m-%d")
     dated = [i for i in rec["groups"][0]["items"] if i.get("date")]
@@ -213,10 +213,14 @@ try:
           len(due) == 1 and due[0]["name"].startswith("豆腐") and due[0]["tag"] == "今日必买", due)
     check("非加急项不落进橙红区",
           all(not i.get("urgent") for g in rec["groups"] for i in g["items"]), rec["groups"])
+    check("暖纸皮肤的数据契约",
+          rec.get("note_label") == "今日主理人批注" and rec.get("note_hint") == "一句话理由"
+          and rec.get("pending") == 7 and not rec["note"].startswith("为什么"),
+          (rec.get("note_label"), rec.get("pending"), rec["note"][:12]))
 
     empty_core = new_core(Path(tmp) / "db_empty")
     rec2 = P.receipt_plan(empty_core.context(), EMPTY_PLAN)
-    check("空清单盲盒也出单", rec2 and [g["label"] for g in rec2["groups"]] == ["今天建议加购"],
+    check("空清单盲盒也出单", rec2 and [g["label"] for g in rec2["groups"]] == ["今天顺手加购（为你配齐）"],
           rec2 and rec2.get("groups"))
     check("空清单不谎报缺货", rec2["footer"].startswith("缺 0 样"), rec2["footer"])
     check("什么都拼不出就不出图", P.receipt_plan({"items": []}, BLANK_PLAN) is None)
@@ -231,6 +235,31 @@ try:
     check("手机分辨率：宽按设置出图", pw == 1080, (pw, ph))
     check("提案小票是竖幅", ph / pw >= 4.0 / 3.0, "%.2f" % (ph / pw))
     check("带加急描边的票照常渲染", Path(RC.render(trec, Path(tmp) / "urgent.png", width=1080)).exists())
+    with _IM.open(png) as im:
+        rgb = im.convert("RGB")
+        px = rgb.load()
+        near = lambda a, b, t=6: all(abs(a[i] - b[i]) <= t for i in range(3))
+        band = max(sum(1 for x in range(0, pw, 3) if px[x, y] == (248, 247, 243)) for y in range(ph))
+    check("纸外是暖米色底", near(px[6, 6], (242, 241, 236)), px[6, 6])
+    check("纸面本身是白的", near(px[pw // 2, 120], (255, 255, 255)), px[pw // 2, 120])
+    check("批注区铺成暖灰卡片", band > 200, band)
+
+    def _span(color, y, t=4):
+        xs = [x for x in range(pw) if near(px[x, y], color, t)]
+        return (xs[0], xs[-1]) if xs else (0, 0)
+    cy = next(y for y in range(ph) if sum(1 for x in range(0, pw, 4)
+                                         if near(px[x, y], (248, 247, 243))) > 150) + 30
+    dy = next(y for y in range(ph) if sum(1 for x in range(0, pw, 4)
+                                         if near(px[x, y], (214, 211, 203))) > 60)
+    card_w = _span((248, 247, 243), cy)
+    dash_w = _span((214, 211, 203), dy)
+    check("批注卡片和虚线同宽（不再比内容栏鼓出来）",
+          abs((card_w[1] - card_w[0]) - (dash_w[1] - dash_w[0])) <= 8, (card_w, dash_w))
+    with _IM.open(Path(tmp) / "urgent.png") as im5:
+        p5, w5, h5 = im5.convert("RGB").load(), im5.size[0], im5.size[1]
+    check("今日必买走琥珀填充胶囊",
+          sum(1 for y in range(0, h5, 3) for x in range(0, w5, 3)
+              if near(p5[x, y], (254, 243, 199))) > 120)
     plain = RC.plain_text(rec)
     check("降级文字带顶部轻标签", rec["scene_tag"] in plain.split("\n")[0], plain.split("\n")[0])
     check("降级文字保留 ○ 与 + 的来源区分",
@@ -242,7 +271,8 @@ try:
     t0 = datetime.datetime(2026, 12, 18, 15, 52, 0)
     check("同秒两张不同的票不撞号", P.rid(t0, "PL", "猪肉、鸡蛋") != P.rid(t0, "PL", "牛奶、鸡翅"))
     check("同一份内容编号稳定", P.rid(t0, "PL", "a") == P.rid(t0, "PL", "a"))
-    check("降级文字保留两组小标题", "家里缺的（4 样）" in plain and "今天建议加购（3 样）" in plain, plain)
+    check("降级文字保留两组小标题",
+          "家里缺的（你记下的）（4 样）" in plain and "今天顺手加购（为你配齐）（3 样）" in plain, plain)
     check("降级文字保留理由与汇总", "山药排骨汤" in plain and "缺 4 样" in plain, plain)
     check("汇总行短到一行放得下", len(rec["footer"]) <= 24, rec["footer"])
     for it in rec["groups"][0]["items"] + rec["groups"][1]["items"]:

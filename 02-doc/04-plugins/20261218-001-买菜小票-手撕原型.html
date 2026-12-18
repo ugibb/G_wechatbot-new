@@ -2,54 +2,71 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>买菜小票 · 手撕原型（1080 竖幅）</title>
+<title>买菜小票 · 暖纸原型（1080 竖幅）</title>
 <style>
   /* 版式数值全部对齐 06-src/plugins/grocery/grocery_receipt.py 在 out_w=1080 时的等效像素
-     （设计宽 720、z=1.5，所有尺寸 ×1.5）。二期若换 HTML 渲染，把本文件的 .paper 截成 PNG 即可。 */
+     （设计宽 720、z=1.5，所有尺寸 ×1.5）。配色与结构对齐
+     02-doc/04-plugins/AI 家庭买菜小票 · 交互原型.html（暖纸风）。
+     二期若换 HTML 渲染，把本文件的 .paper 截成 PNG 即可。 */
   :root{
-    --ink:#202428; --gray:#808890; --line:#D6DCE2; --faint:#EAEEF2;
-    --bg:#FFFFFF; --page:#EDF0F3; --shade:#AAB0B8;
-    --accent:#168460; --accent-bg:#E9F7F0; --hot:#C64E28; --block:#F6F8FA; --chip:#6E7884;
-    --pad:60px; --teeth:23px; --step:36px;
+    --ink:#1F2328; --muted:#6E7781; --light:#9CA3AF; --soft:#374151;
+    --bg:#FFFFFF; --page:#F2F1EC;
+    --accent:#2D6A4F; --accent-bg:#E9F2ED; --accent-bd:#CDE3D7;
+    --hot:#B45309; --hot-bg:#FEF3C7; --hot-bd:#FDE68A;
+    --dash:#D6D3CB; --chip:#F7F6F2; --chip-bd:#EBE8E0;
+    --blk:#F8F7F3; --blk-bd:#ECEAE2;
+    --pad:59px; --teeth:29px; --step:39px;
   }
   *{box-sizing:border-box;margin:0;padding:0}
-  body{background:#E4E8EC;font-family:"Microsoft YaHei","PingFang SC",sans-serif;
+  body{background:var(--page);font-family:"Microsoft YaHei","PingFang SC",sans-serif;
+       background-image:radial-gradient(rgba(31,35,40,.035) 2px,transparent 0);
+       background-size:48px 48px;
        padding:48px 0;display:flex;flex-direction:column;align-items:center;gap:28px}
   .stage{width:1080px}
-  .paper-wrap{position:relative;width:1080px}
-  .paper{position:relative;width:1080px;padding:24px 57px 0}
-  .paper-inner{position:relative;background:var(--bg);padding:var(--pad) var(--pad) 0}
-  .tear{position:absolute;left:57px;width:966px;height:var(--teeth);display:block;z-index:2}
-  .tear.top{top:24px}
+  .paper{position:relative;width:1080px;padding:48px var(--pad) 0;background:transparent}
+  .paper-inner{position:relative;background:var(--bg);padding:0 var(--pad) var(--pad)}
+  .tear{position:absolute;left:var(--pad);width:966px;height:var(--teeth);display:block;z-index:2}
+  .tear.top{top:0}
   .tear.bottom{bottom:0}
-  .shadow{position:absolute;inset:0;background:var(--shade);filter:blur(12px);
-          transform:translateY(14px);z-index:-1;opacity:.85}
-  .pill{display:inline-block;background:var(--faint);color:#606A76;font-weight:700;
-        font-size:36px;line-height:63px;padding:0 26px;border-radius:14px;margin-bottom:29px}
-  .head{display:flex;align-items:baseline;justify-content:space-between;gap:28px;margin-bottom:24px}
-  .title{font-size:60px;font-weight:700;color:var(--ink);letter-spacing:1px}
-  .time{font-size:36px;color:var(--gray);white-space:nowrap}
-  .cred{display:flex;align-items:center;justify-content:space-between;margin-bottom:33px}
-  .badge{background:var(--accent-bg);color:var(--accent);font-weight:700;font-size:42px;
-         line-height:69px;padding:0 27px;border-radius:15px}
-  .rid{font-size:36px;color:var(--gray)}
-  .dash{height:3px;background:repeating-linear-gradient(90deg,var(--line) 0 15px,transparent 15px 30px);
-        margin:33px 0}
-  .grp-h{display:flex;align-items:baseline;justify-content:space-between;margin:0 0 26px}
-  .grp-t{font-size:39px;font-weight:700;color:var(--accent)}
-  .grp-c{font-size:36px;color:var(--gray)}
-  .row{display:flex;align-items:center;gap:14px;min-height:81px}
-  .mark{font-size:45px;font-weight:700;color:var(--accent);width:34px;flex:none;line-height:1}
-  .name{font-size:45px;font-weight:700;color:var(--ink);flex:1;line-height:1.2}
-  .tag{font-size:36px;color:var(--gray);flex:none}
-  .chip{font-size:36px;color:var(--chip);background:var(--block);border-radius:13px;
-        padding:9px 20px;flex:none}
-  .hot{font-size:33px;font-weight:700;color:var(--hot);border:3px solid var(--hot);
-       border-radius:12px;padding:6px 18px;flex:none}
-  .note{background:var(--block);border-radius:18px;padding:30px 30px;margin-top:39px;
-        font-size:42px;line-height:66px;color:var(--ink)}
-  .foot{font-size:36px;color:var(--gray);line-height:57px;padding:0 0 64px}
-  .gap{height:45px}
+  /* 原型是两层 drop-shadow：一大柔 + 一小贴 */
+  .shadow{position:absolute;inset:0;z-index:-1;
+          filter:drop-shadow(0 39px 34px rgba(31,35,40,.11)) drop-shadow(0 5px 6px rgba(31,35,40,.08))}
+  .head{display:flex;align-items:flex-start;justify-content:space-between;gap:28px}
+  .title{font-size:47px;font-weight:700;color:var(--ink);line-height:69px}
+  .time{font-size:29px;color:var(--muted);line-height:44px;margin-top:1px}
+  .rid{font-family:Consolas,ui-monospace,monospace;font-size:27px;color:var(--muted);
+       background:var(--chip);border:2px solid var(--chip-bd);border-radius:15px;
+       padding:0 20px;line-height:47px;white-space:nowrap;margin-top:6px}
+  .pills{display:flex;align-items:center;gap:15px;margin-top:35px}
+  .pill{display:inline-flex;align-items:center;gap:15px;font-size:27px;font-weight:700;
+        line-height:47px;padding:0 24px;border-radius:24px;border:2px solid transparent;white-space:nowrap}
+  .pill i{width:15px;height:15px;border-radius:50%;background:currentColor;flex:none}
+  .pill.status{background:var(--accent-bg);color:var(--accent);border-color:var(--accent-bd)}
+  .pill.scene{background:var(--chip);color:var(--muted);border-color:var(--chip-bd)}
+  .pending{margin-left:auto;font-size:29px;color:var(--muted);white-space:nowrap}
+  .dash{height:3px;background:repeating-linear-gradient(90deg,var(--dash) 0 14px,transparent 14px 28px);
+        margin:39px 0}
+  .grp-h{display:flex;align-items:baseline;justify-content:space-between;margin:0 0 37px}
+  .grp-t{font-size:29px;font-weight:700;color:var(--accent)}
+  .grp-c{font-size:27px;color:var(--light)}
+  .row{display:flex;align-items:center;gap:24px;height:87px}
+  .mark{width:39px;height:39px;border-radius:50%;flex:none;display:flex;align-items:center;
+        justify-content:center;font-size:30px;font-weight:700;line-height:1}
+  .mark.need{border:3px solid var(--light);background:#fff}
+  .mark.plus{background:var(--accent-bg);color:var(--accent);font-size:34px}
+  .name{font-size:36px;color:var(--ink);flex:1;line-height:1.2}
+  .tag{font-size:27px;color:var(--muted);flex:none}
+  .chip{font-size:27px;color:var(--muted);background:var(--chip);border:2px solid var(--chip-bd);
+        border-radius:11px;padding:0 20px;line-height:46px;flex:none}
+  .hot{font-size:26px;font-weight:700;color:var(--hot);background:var(--hot-bg);
+       border:2px solid var(--hot-bd);border-radius:11px;padding:0 20px;line-height:46px;flex:none}
+  .note{background:var(--blk);border:2px solid var(--blk-bd);border-radius:29px;
+        padding:35px 39px;margin-top:0}
+  .note-h{display:flex;align-items:baseline;gap:11px;margin-bottom:14px}
+  .note-t{font-size:27px;font-weight:700;color:var(--ink)}
+  .note-i{font-size:24px;color:var(--muted)}
+  .note-b{font-size:32px;line-height:53px;color:var(--soft)}
+  .foot{font-size:27px;color:var(--muted);line-height:45px}
   .bar{width:1080px;display:flex;gap:14px;align-items:center;font-family:monospace;font-size:14px;color:#5b6672}
   .bar button{font:inherit;padding:6px 14px;border:1px solid #cbd3da;background:#fff;border-radius:8px;cursor:pointer}
 </style>
@@ -65,74 +82,76 @@
 <div class="stage" id="stage"></div>
 
 <script>
-/* 这份 JSON 就是 engine.plan_reply()["receipt"] 的真实产物（2026-12-18 15:52 试跑） */
+/* 这份 JSON 就是 engine.plan_reply()["receipt"] 的真实产物（2026-12-18 16:36 重渲） */
 const RECEIPT = {
-  action: "已配好", title: "今日买菜单", time: "2026-12-18 周五 15:52", rid: "PL-1218-07D",
-  scene_tag: "冬日放松版", est_minutes: 30, note_block: true,
+  action: "已配好", title: "今日买菜单", time: "2026-12-18 周五 16:36", rid: "PL-1218-D0D",
+  scene_tag: "冬日放松版", est_minutes: 30, note_block: true, pending: 7,
+  note_label: "今日主理人批注", note_hint: "一句话理由",
   groups: [
-    { label: "家里缺的", kind: "need", items: [
+    { label: "家里缺的（你记下的）", kind: "need", items: [
       { name: "猪肉" },
       { name: "鸡蛋" },
       { name: "牛奶" },
       { name: "鸡翅", tag: "今日必买", urgent: true }
     ]},
-    { label: "今天建议加购", kind: "plus", items: [
+    { label: "今天顺手加购（为你配齐）", kind: "plus", items: [
       { name: "冬笋", tag: "切片炒肉香" },
       { name: "西兰花", tag: "掰小朵快炒" },
       { name: "红薯", tag: "烤着当零嘴" }
     ]}
   ],
-  note: "为什么这么买：周五了，鸡翅买回来用酱腌上，明天烤正合适；猪肉配冬笋炒一盘，西兰花白灼五分钟就上桌，红薯扔烤箱里当饭后甜口，三十分钟全搞定。牛奶鸡蛋记得顺手补齐。",
+  note: "周五了，鸡翅买回来用酱腌上，明天烤正合适；猪肉配冬笋炒一盘，西兰花白灼五分钟就上桌，红薯扔烤箱里当饭后甜口，三十分钟全搞定。牛奶鸡蛋记得顺手补齐。",
   footer: "缺 4 样｜建议加 3 样｜1 样标了你定的日子"
 };
-
-const MARKS = { need: "○", plus: "+" };
 
 function esc(s){ return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({
   "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c])); }
 
-function tagCell(it){
+function tagCell(it, kind){
   if (it.urgent) return `<span class="hot">${esc(it.tag)}</span>`;
   if (!it.tag) return "";                       // 没区别就不占位，右侧留白
-  if (it.kind === "plus") return `<span class="chip">${esc(it.tag)}</span>`;
+  if (kind === "plus") return `<span class="chip">${esc(it.tag)}</span>`;
   return `<span class="tag">${esc(it.tag)}</span>`;
 }
 
-function rows(g){
-  const mark = MARKS[g.kind] || "·";
-  let html = "";
-  if (g.label) html += `<div class="grp-h"><span class="grp-t">${esc(g.label)}</span>
-                        <span class="grp-c">${g.items.length} 样</span></div>`;
-  g.items.forEach(it => {
-    html += `<div class="row"><span class="mark">${mark}</span>
-             <span class="name">${esc(it.name)}</span>${tagCell(Object.assign({kind:g.kind}, it))}</div>`;
-  });
-  html += `<div class="gap"></div>`;
-  return html;
+function rows(g, gi, total){
+  const plus = String(g.kind || "") === "plus";
+  const mark = plus ? `<span class="mark plus">+</span>` : `<span class="mark need"></span>`;
+  const head = g.label
+    ? `<div class="grp-h"><span class="grp-t">${esc(total > 1 ? `0${gi + 1} / ${g.label}` : g.label)}</span>
+       <span class="grp-c">${g.items.length} 样</span></div>` : "";
+  return head + g.items.map(it =>
+    `<div class="row">${mark}<span class="name">${esc(it.name)}</span>${tagCell(it, g.kind)}</div>`
+  ).join("");
 }
 
 function build(){
   const scene = [RECEIPT.scene_tag, RECEIPT.est_minutes ? RECEIPT.est_minutes + " 分钟做熟" : ""]
                 .filter(Boolean).join(" · ");
+  const glist = (RECEIPT.groups || []).filter(g => (g.items || []).length);
   const stage = document.getElementById("stage");
-  stage.innerHTML = `<div class="paper-wrap">
-    <div class="shadow"></div>
-    <div class="paper">
-      <svg class="tear top" id="tearTop"></svg>
-      <div class="paper-inner">
-        ${scene ? `<div><span class="pill">${esc(scene)}</span></div>` : ""}
-        <div class="head"><div class="title">${esc(RECEIPT.title)}</div>
-             <div class="time">${esc(RECEIPT.time)}</div></div>
-        <div class="cred"><span class="badge">${esc(RECEIPT.action)}</span>
-             <span class="rid">${esc(RECEIPT.rid)}</span></div>
-        <div class="dash"></div>
-        ${(RECEIPT.groups || []).filter(g => g.items && g.items.length).map(rows).join("")}
-        ${RECEIPT.note ? `<div class="note">${esc(RECEIPT.note)}</div>` : ""}
-        ${RECEIPT.footer ? `<div class="dash"></div><div class="foot">${esc(RECEIPT.footer)}</div>` : ""}
+  stage.innerHTML = `<div class="paper-wrap"><div class="paper shadow">
+    <svg class="tear top" id="tearTop"></svg>
+    <div class="paper-inner">
+      <div class="head"><div><div class="title">${esc(RECEIPT.title)}</div>
+           <div class="time">${esc(RECEIPT.time)}</div></div>
+           ${RECEIPT.rid ? `<span class="rid">${esc(RECEIPT.rid)}</span>` : ""}</div>
+      <div class="pills">
+        <span class="pill status"><i></i>${esc(RECEIPT.action)}</span>
+        ${scene ? `<span class="pill scene">${esc(scene)}</span>` : ""}
+        ${RECEIPT.pending ? `<span class="pending">· ${RECEIPT.pending} 样待购</span>` : ""}
       </div>
-      <svg class="tear bottom" id="tearBottom"></svg>
+      <div class="dash"></div>
+      ${glist.map((g, i) => rows(g, i, glist.length) +
+                    (i !== glist.length - 1 ? '<div class="dash"></div>' : '')).join("")}
+      ${RECEIPT.note ? `<div class="dash"></div><div class="note">
+           ${RECEIPT.note_label ? `<div class="note-h"><span class="note-t">${esc(RECEIPT.note_label)}</span>
+             ${RECEIPT.note_hint ? `<span class="note-i">· ${esc(RECEIPT.note_hint)}</span>` : ""}</div>` : ""}
+           <div class="note-b">${esc(RECEIPT.note)}</div></div><div class="dash"></div>` : ""}
+      ${RECEIPT.footer ? `<div class="foot">${esc(RECEIPT.footer)}</div>` : ""}
     </div>
-  </div>`;
+    <svg class="tear bottom" id="tearBottom"></svg>
+  </div></div>`;
   tear("tearTop", true);
   tear("tearBottom", false);
 }
@@ -140,12 +159,12 @@ function build(){
 /* 撕齿：用页面底色在上（下）沿啃出一排 V 形缺口，和 PIL 的 _torn_edge 同一个形状 */
 function tear(id, top){
   const svg = document.getElementById(id);
-  const W = 966, H = 23, step = 36;
+  const W = 966, H = 29, step = 39;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   let out = "";
   for (let x = 0; x < W; x += step) {
     const y0 = top ? 0 : H, y1 = top ? H : 0;
-    out += `<polygon points="${x},${y0} ${x + step},${y0} ${x + step / 2},${y1}" fill="#EDF0F3"/>`;
+    out += `<polygon points="${x},${y0} ${x + step},${y0} ${x + step / 2},${y1}" fill="#F2F1EC"/>`;
   }
   svg.innerHTML = out;
 }
@@ -162,7 +181,6 @@ build();
 if (location.search.indexOf("clean") >= 0) {
   document.querySelector(".bar").remove();
   document.body.style.padding = "0";
-  document.body.style.background = "#EDF0F3";
 }
 </script>
 </body>

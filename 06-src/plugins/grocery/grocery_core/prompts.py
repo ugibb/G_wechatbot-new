@@ -411,15 +411,17 @@ def receipt_plan(ctx, text, now=None):
         return None      # 只报得出缺货，说明这次提案没成，退回文字别发一张空单
     groups = []
     if missing:
-        groups.append({"label": "家里缺的", "kind": "need", "items": missing})
+        groups.append({"label": "家里缺的（你记下的）", "kind": "need", "items": missing})
     if added:
-        groups.append({"label": "今天建议加购", "kind": "plus", "items": added})
+        groups.append({"label": "今天顺手加购（为你配齐）", "kind": "plus", "items": added})
     rec = {"action": "已配好", "title": "今日买菜单", "time": _stamp(now),
            "rid": rid(now, "PL", "、".join([i["name"] for i in missing + added])),
-           "groups": groups, "note_lines": 5,
-           "scene_tag": sc["tag"], "est_minutes": sc["est_minutes"], "note_block": True}
+           "groups": groups, "note_lines": 5, "pending": len(missing) + len(added),
+           "scene_tag": sc["tag"], "est_minutes": sc["est_minutes"], "note_block": True,
+           "note_label": "今日主理人批注", "note_hint": "一句话理由"}
     if why:
-        rec["note"] = "为什么这么买：" + why
+        # 「为什么」这层意思由批注块的小标题承担，正文不再重复一遍前缀
+        rec["note"] = why
     dated = [i for i in (ctx.get("items") or []) if i.get("target_date")]
     foot = ["缺 %d 样" % len(missing), "建议加 %d 样" % len(added)]
     if dated:
