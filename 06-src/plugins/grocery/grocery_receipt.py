@@ -17,7 +17,8 @@ receipt dict 契约：
     footer   底部说明（有效期这类参数只出现在小票上，不进聊天气泡）
     scene_tag / est_minutes  顶部轻标签（「冬日快手版 · 20 分钟做熟」），日历感靠它
     note_block               理由区包一层极浅灰底，和清单拉开层级
-    items[].tag / items[].urgent  右侧极简微标签；urgent 走橙红描边
+    items[].tag / items[].urgent  右侧极简微标签；urgent 走橙红描边，加购（kind="plus"）的属性
+                                   铺一层和理由同色的浅灰底，缺货组的状态标签仍是纯灰字
 
 除 scene_tag/note_block 外的老字段行为不变：不传新键就是原来那张票。
 """
@@ -44,6 +45,7 @@ _ACCENT = (22, 132, 96)
 _ACCENT_BG = (233, 247, 240)
 _HOT = (198, 78, 40)
 _BLOCK = (246, 248, 250)
+_CHIP = (110, 120, 132)
 
 
 class ReceiptError(RuntimeError):
@@ -261,8 +263,18 @@ def render(receipt, out_path, width=1080):
                         dr.text((bx + 12 * s, y + 7 * v), tag, font=box_f, fill=_HOT)
                         right_w = bw2 + 18 * s
                     else:
-                        dr.text((tx, y + 8 * v), tag, font=tag_f, fill=_GRAY)
-                        right_w = tw2 + 18 * s
+                        # 加购的属性是「可选的口味提示」，铺一层和理由同色的浅灰底，
+                        # 跟缺货组那种纯灰字的状态标签拉开：一个是属性，一个是处置。
+                        if str(g.get("kind") or "") == "plus":
+                            bw2 = tw2 + 26 * s
+                            bx = paper_w - pad - bw2
+                            dr.rounded_rectangle([bx, y + 1 * v, bx + bw2, y + 37 * v],
+                                                 radius=int(9 * s), fill=_BLOCK)
+                            dr.text((bx + 13 * s, y + 7 * v), tag, font=tag_f, fill=_CHIP)
+                            right_w = bw2 + 12 * s
+                        else:
+                            dr.text((tx, y + 8 * v), tag, font=tag_f, fill=_GRAY)
+                            right_w = tw2 + 18 * s
                 lines = _wrap(dr, name, val_f, paper_w - dot_x - (pad + right_w), max_lines=2)
                 for i, ln in enumerate(lines):
                     dr.text((dot_x, y + i * 44 * v), ln, font=val_f, fill=_INK)

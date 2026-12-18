@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>买菜小票 · 手撕原型（1080 竖幅）</title>
+<style>
+  /* 版式数值全部对齐 06-src/plugins/grocery/grocery_receipt.py 在 out_w=1080 时的等效像素
+     （设计宽 720、z=1.5，所有尺寸 ×1.5）。二期若换 HTML 渲染，把本文件的 .paper 截成 PNG 即可。 */
+  :root{
+    --ink:#202428; --gray:#808890; --line:#D6DCE2; --faint:#EAEEF2;
+    --bg:#FFFFFF; --page:#EDF0F3; --shade:#AAB0B8;
+    --accent:#168460; --accent-bg:#E9F7F0; --hot:#C64E28; --block:#F6F8FA; --chip:#6E7884;
+    --pad:60px; --teeth:23px; --step:36px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#E4E8EC;font-family:"Microsoft YaHei","PingFang SC",sans-serif;
+       padding:48px 0;display:flex;flex-direction:column;align-items:center;gap:28px}
+  .stage{width:1080px}
+  .paper-wrap{position:relative;width:1080px}
+  .paper{position:relative;width:1080px;padding:24px 57px 0}
+  .paper-inner{position:relative;background:var(--bg);padding:var(--pad) var(--pad) 0}
+  .tear{position:absolute;left:57px;width:966px;height:var(--teeth);display:block;z-index:2}
+  .tear.top{top:24px}
+  .tear.bottom{bottom:0}
+  .shadow{position:absolute;inset:0;background:var(--shade);filter:blur(12px);
+          transform:translateY(14px);z-index:-1;opacity:.85}
+  .pill{display:inline-block;background:var(--faint);color:#606A76;font-weight:700;
+        font-size:36px;line-height:63px;padding:0 26px;border-radius:14px;margin-bottom:29px}
+  .head{display:flex;align-items:baseline;justify-content:space-between;gap:28px;margin-bottom:24px}
+  .title{font-size:60px;font-weight:700;color:var(--ink);letter-spacing:1px}
+  .time{font-size:36px;color:var(--gray);white-space:nowrap}
+  .cred{display:flex;align-items:center;justify-content:space-between;margin-bottom:33px}
+  .badge{background:var(--accent-bg);color:var(--accent);font-weight:700;font-size:42px;
+         line-height:69px;padding:0 27px;border-radius:15px}
+  .rid{font-size:36px;color:var(--gray)}
+  .dash{height:3px;background:repeating-linear-gradient(90deg,var(--line) 0 15px,transparent 15px 30px);
+        margin:33px 0}
+  .grp-h{display:flex;align-items:baseline;justify-content:space-between;margin:0 0 26px}
+  .grp-t{font-size:39px;font-weight:700;color:var(--accent)}
+  .grp-c{font-size:36px;color:var(--gray)}
+  .row{display:flex;align-items:center;gap:14px;min-height:81px}
+  .mark{font-size:45px;font-weight:700;color:var(--accent);width:34px;flex:none;line-height:1}
+  .name{font-size:45px;font-weight:700;color:var(--ink);flex:1;line-height:1.2}
+  .tag{font-size:36px;color:var(--gray);flex:none}
+  .chip{font-size:36px;color:var(--chip);background:var(--block);border-radius:13px;
+        padding:9px 20px;flex:none}
+  .hot{font-size:33px;font-weight:700;color:var(--hot);border:3px solid var(--hot);
+       border-radius:12px;padding:6px 18px;flex:none}
+  .note{background:var(--block);border-radius:18px;padding:30px 30px;margin-top:18px;
+        font-size:42px;line-height:66px;color:var(--ink)}
+  .foot{font-size:36px;color:var(--gray);line-height:57px;padding:24px 0 40px}
+  .gap{height:12px}
+  .bar{width:1080px;display:flex;gap:14px;align-items:center;font-family:monospace;font-size:14px;color:#5b6672}
+  .bar button{font:inherit;padding:6px 14px;border:1px solid #cbd3da;background:#fff;border-radius:8px;cursor:pointer}
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <button onclick="zoom(1)">1:1 (1080)</button>
+  <button onclick="zoom(0.4)">手机等效 0.4</button>
+  <span id="hint">数据 = grocery_core 交出的 receipt dict，字段契约与 grocery_receipt.py 完全一致</span>
+</div>
+
+<div class="stage" id="stage"></div>
+
+<script>
+/* 这份 JSON 就是 engine.plan_reply()["receipt"] 的真实产物（2026-12-18 15:52 试跑） */
+const RECEIPT = {
+  action: "已配好", title: "今日买菜单", time: "2026-12-18 周五 15:52", rid: "PL-1218-07D",
+  scene_tag: "冬日放松版", est_minutes: 30, note_block: true,
+  groups: [
+    { label: "家里缺的", kind: "need", items: [
+      { name: "猪肉", tag: "常规补货" },
+      { name: "鸡蛋", tag: "常规补货" },
+      { name: "牛奶", tag: "常规补货" },
+      { name: "鸡翅", tag: "今日必买", urgent: true }
+    ]},
+    { label: "今天建议加购", kind: "plus", items: [
+      { name: "冬笋", tag: "切片炒肉香" },
+      { name: "西兰花", tag: "掰小朵快炒" },
+      { name: "红薯", tag: "烤着当零嘴" }
+    ]}
+  ],
+  note: "为什么这么买：周五了，鸡翅买回来用酱腌上，明天烤正合适；猪肉配冬笋炒一盘，西兰花白灼五分钟就上桌，红薯扔烤箱里当饭后甜口，三十分钟全搞定。牛奶鸡蛋记得顺手补齐。",
+  footer: "缺 4 样｜建议加 3 样｜1 样按你定的日子买｜过期自动划掉，不用手动清"
+};
+
+const MARKS = { need: "○", plus: "+" };
+
+function esc(s){ return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({
+  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c])); }
+
+function tagCell(it){
+  if (it.urgent) return `<span class="hot">${esc(it.tag)}</span>`;
+  if (it.kind === "plus" && it.tag) return `<span class="chip">${esc(it.tag)}</span>`;
+  return `<span class="tag">${esc(it.tag)}</span>`;
+}
+
+function rows(g){
+  const mark = MARKS[g.kind] || "·";
+  let html = "";
+  if (g.label) html += `<div class="grp-h"><span class="grp-t">${esc(g.label)}</span>
+                        <span class="grp-c">${g.items.length} 样</span></div>`;
+  g.items.forEach(it => {
+    html += `<div class="row"><span class="mark">${mark}</span>
+             <span class="name">${esc(it.name)}</span>${tagCell(Object.assign({kind:g.kind}, it))}</div>`;
+  });
+  html += `<div class="gap"></div>`;
+  return html;
+}
+
+function build(){
+  const scene = [RECEIPT.scene_tag, RECEIPT.est_minutes ? RECEIPT.est_minutes + " 分钟做熟" : ""]
+                .filter(Boolean).join(" · ");
+  const stage = document.getElementById("stage");
+  stage.innerHTML = `<div class="paper-wrap">
+    <div class="shadow"></div>
+    <div class="paper">
+      <svg class="tear top" id="tearTop"></svg>
+      <div class="paper-inner">
+        ${scene ? `<div><span class="pill">${esc(scene)}</span></div>` : ""}
+        <div class="head"><div class="title">${esc(RECEIPT.title)}</div>
+             <div class="time">${esc(RECEIPT.time)}</div></div>
+        <div class="cred"><span class="badge">${esc(RECEIPT.action)}</span>
+             <span class="rid">${esc(RECEIPT.rid)}</span></div>
+        <div class="dash"></div>
+        ${(RECEIPT.groups || []).filter(g => g.items && g.items.length).map(rows).join("")}
+        ${RECEIPT.note ? `<div class="note">${esc(RECEIPT.note)}</div>` : ""}
+        ${RECEIPT.footer ? `<div class="dash"></div><div class="foot">${esc(RECEIPT.footer)}</div>` : ""}
+      </div>
+      <svg class="tear bottom" id="tearBottom"></svg>
+    </div>
+  </div>`;
+  tear("tearTop", true);
+  tear("tearBottom", false);
+}
+
+/* 撕齿：用页面底色在上（下）沿啃出一排 V 形缺口，和 PIL 的 _torn_edge 同一个形状 */
+function tear(id, top){
+  const svg = document.getElementById(id);
+  const W = 966, H = 23, step = 36;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  let out = "";
+  for (let x = 0; x < W; x += step) {
+    const y0 = top ? 0 : H, y1 = top ? H : 0;
+    out += `<polygon points="${x},${y0} ${x + step},${y0} ${x + step / 2},${y1}" fill="#EDF0F3"/>`;
+  }
+  svg.innerHTML = out;
+}
+
+function zoom(k){
+  const s = document.getElementById("stage");
+  s.style.transform = `scale(${k})`;
+  s.style.transformOrigin = "top center";
+  s.parentElement.style.width = (1080 * k) + "px";
+}
+
+build();
+/* ?clean=1：只留那张纸，给无头浏览器截图用（msedge --headless --screenshot） */
+if (location.search.indexOf("clean") >= 0) {
+  document.querySelector(".bar").remove();
+  document.body.style.padding = "0";
+  document.body.style.background = "#EDF0F3";
+}
+</script>
+</body>
+</html>

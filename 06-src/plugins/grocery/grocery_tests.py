@@ -197,6 +197,14 @@ try:
     check("加购带 4~6 字属性微标签",
           [i.get("tag") for i in rec["groups"][1]["items"]] == ["", "炖汤", ""], rec["groups"][1]["items"])
     check("理由区包灰底色块", rec["note_block"] is True, rec.get("note_block"))
+    chip = {"title": "今日买菜单", "action": "已配好", "scene_tag": "冬日放松版", "est_minutes": 30,
+            "groups": [{"label": "今天建议加购", "kind": "plus", "items": [
+                {"name": "铁棍山药", "tag": "粉糯蒸着吃"},
+                {"name": "基围虾", "tag": "白水灼五分钟"},
+                {"name": "云南小土豆", "tag": "带皮烤最香"}]}]}
+    chip_png = Path(RC.render(chip, Path(tmp) / "chip.png", width=1080))
+    check("属性铺浅灰底后长标签不挤掉品名", chip_png.exists()
+          and all(w in RC.plain_text(chip) for w in ("铁棍山药", "基围虾", "云南小土豆")), RC.plain_text(chip))
     today_core = new_core(Path(tmp) / "db_due")
     today_core.add_items("豆腐 今天")
     trec = P.receipt_plan(today_core.context(), PLAN_TEXT, today_core.clock())
