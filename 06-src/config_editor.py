@@ -376,6 +376,21 @@ def bot_heartbeat():
         current_bot_pid = None
         return jsonify({'error': 'Failed to process heartbeat'}), 500
 
+try:
+    import secrets_env as _se
+    _SECRET_KEYS = _se.SECRET_KEYS
+except Exception:                      # 极端情况下（模块被删）退化成不外置，功能优先
+    _se = None
+    _SECRET_KEYS = ()
+
+
+def _env_secret(name):
+    try:
+        return (_se.read_env_file() if _se else {}).get(name, "")
+    except Exception:
+        return ""
+
+
 def parse_config():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     config_path = os.path.join(script_dir, 'config.py')
@@ -395,9 +410,21 @@ def parse_config():
                         config[var_name] = var_value
                     except:
                         config[var_name] = var_value_str
-        return config
+        return _effective(config)
     except FileNotFoundError:
         raise Exception(f"配置文件不存在于: {config_path}")
+
+
+def _effective(cfg):
+    """密钥外置后，按文件文本读出来的密钥是空的——这里用 .env 补上再交给调用方。
+
+    只补 SECRET_KEYS 里的项，其余一律以 config.py 的字面量为准。
+    """
+    try:
+        import secrets_env
+        return secrets_env.effective(cfg)
+    except Exception:
+        return cfg
 
 def update_config(new_values):
     """
@@ -429,6 +456,10 @@ def update_config(new_values):
                     # 如果新配置中包含此变量，更新其值
                     if var_name in new_values:
                         value = new_values[var_name]
+                        # 和 .env 里的密钥一样的值不落脚本：密钥只该待在 .env，
+                        # 否则一次「原样保存」就把真 key 又写回可提交的文件里了
+                        if var_name in _SECRET_KEYS and str(value or "") == _env_secret(var_name):
+                            value = ""
                         new_line = f"{var_name} = {repr(value)}\n"
                         new_lines.append(new_line)
                     else:

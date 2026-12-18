@@ -20,6 +20,7 @@
   }
 }
 """
+import os
 import re
 import time
 from datetime import datetime, timedelta
@@ -37,8 +38,10 @@ _ALAPI = "https://v3.alapi.cn/api/zaobao"
 
 def _settings():
     s = _host.settings() if _host else {}
+    # 设置里没填时用 06-src/.env 的 ALAPI_TOKEN（secrets_env 已导出到环境变量）
+    token = (s.get("alapi_token") or "").strip() or os.environ.get("ALAPI_TOKEN", "").strip()
     return {
-        "alapi_token": (s.get("alapi_token") or "").strip(),
+        "alapi_token": token,
         "num": max(1, min(15, int(s.get("num") or 10))),
         "cache_ttl": max(60, int(s.get("cache_ttl") or 600)),
         "push": s.get("push") or {},
