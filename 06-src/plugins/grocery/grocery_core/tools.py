@@ -86,8 +86,8 @@ def log_family_context(store, arguments, *, family_id="default_home", ttl_days=7
 
 
 def get_smart_grocery_context(store, arguments=None, *, family_id="default_home",
-                              item_limit=30, event_limit=10) -> dict:
-    """一次性拉齐三层数据：有效缺货 + 长期档案 + 近期动态。"""
+                              item_limit=30, event_limit=10, dedup_days=5) -> dict:
+    """一次性拉齐四层数据：有效缺货 + 长期档案 + 近期动态 + 近 N 天推荐过的加购。"""
     arguments = arguments or {}
     now = store.clock()
     store.sweep(family_id)
@@ -101,6 +101,7 @@ def get_smart_grocery_context(store, arguments=None, *, family_id="default_home"
         "events": store.active_events(family_id, event_limit),
         "taboos": store.taboo_words(family_id),
         "members": store.member_names(family_id),
+        "recent_5d": store.recent_plan_items(family_id, dedup_days),
     }
 
 

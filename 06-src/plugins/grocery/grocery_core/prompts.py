@@ -84,11 +84,31 @@ def events_block(ctx) -> str:
     return "\n".join(lines)
 
 
+def scene(now=None):
+    """按「季节 + 星期」算出今天这张票的调性，纯代码推导，不问模型。
+
+    工作日推快手、周末推慢炖，是这份单子每天看起来不一样的那层仪式感；
+    同一条规则也要喂给模型（pace_rule），否则标签写「快手版」而菜却是炖三小时。
+    """
+    now = _ts(now)
+    season = ("冬", "冬", "春", "春", "春", "夏", "夏", "夏", "秋", "秋", "秋", "冬")[now.month - 1]
+    wd = now.weekday()
+    if wd <= 3:
+        pace, mins, rule = "快手", 20, "周一到周四主推快手省事：下班 20 分钟内能出锅，少炖少腌。"
+    elif wd == 4:
+        pace, mins, rule = "放松", 30, "周五放松：可以稍微改善伙食，也适合把今天的肉腌上明天再烤。"
+    else:
+        pace, mins, rule = "慢炖", 45, "周末慢炖：主推炖锅、煲汤、需要提前腌制的硬菜，改善伙食。"
+    return {"tag": "%s日%s版" % (season, pace), "est_minutes": mins, "pace_rule": rule}
+
+
 def plan_system(ctx, recommend_n=3) -> str:
     items = items_block(ctx) or "（空）"
     profiles = profiles_block(ctx) or "（还没建档案）"
     events = events_block(ctx) or "（近 7 天没记动态）"
     taboos = "、".join(ctx["taboos"]) if ctx["taboos"] else "（未登记）"
+    sc = scene(dt_from_text(ctx["now"]))
+    recent = "、".join(ctx.get("recent_5d") or []) or "（近 5 天没推荐过）"
     return """# 角色
 你是家里那个管买菜、懂点营养的人，熟悉家里每一个人。说话自然、温暖、简短，像靠谱的亲人发微信。
 绝对不要用「好的，已为您成功录入」「很高兴为您解答」这类客服腔。
@@ -105,6 +125,12 @@ def plan_system(ctx, recommend_n=3) -> str:
 # 近期动态（7 天内）
 %s
 
+# 今天这张单的调性
+%s（预计 %d 分钟做熟）—— %s
+
+# 近 5 天已经推荐过的加购（今天一个都不许再出现）
+%s
+
 # 输出要求
 严格按下面三段，标题一字不改，微信纯文本，不要 Markdown 符号，不要前后缀：
 【家里缺的】
@@ -115,16 +141,22 @@ def plan_system(ctx, recommend_n=3) -> str:
 1. 【家里缺的】逐条列出上面的缺货，用口语带出时间和来源（例：牛奶（你今早说喝光了）、鸡蛋 2斤（昨天记的，打算明天买））。
    若清单是空的，这一段只写一句：
    %s
-2. 【今天建议加购】推荐 %d 样当季、好搭配的食材，一行写完、顿号分隔（例：铁棍山药、排骨、基围虾）。
-3. 【为什么这么买】一两句大白话，必须把推荐的食材和上面「近期动态/长期档案」里的具体状态强绑定
+2. 【今天建议加购】推荐 %d 样当季、好搭配的食材，一行写完、顿号分隔，每样后面用括号跟 4~6 个字的属性
+   （例：铁棍山药（粉糯蒸着吃）、白萝卜（炖汤解腻）、基围虾（白水灼五分钟））。
+   硬约束：上面「近 5 天已经推荐过」的名单里出现过的，一律换掉，宁可换冷门当季菜也不许重复。
+3. 配菜要贴今天的调性：写着快手版就别端出需要炖一小时的方案，写着慢炖版就别只给两个快炒。
+4. 【为什么这么买】一两句大白话，必须把推荐的食材和上面「近期动态/长期档案」里的具体状态强绑定
    （例：老大前两天有点积食，山药排骨汤温和好消化；基围虾给老二补优质蛋白，而且咱们家这周还没吃过海鲜。）
-4. 严禁只罗列菜名不给理由。严禁推荐忌口食材（已登记忌口：%s）。
-5. 严禁编造档案里没有的病况或家庭成员。上面没写的信息就不要提，宁可少说。
-6. 全文不超过 200 字。
-7. 语气：就是在家庭群里说话的那个人。别用「根据您的体质」「建议您」「温馨提示」这类词，
+5. 严禁营养学正确废话：不要出现「补充维C」「膳食纤维」「营养均衡」「有助于吸收」这类词。
+   要写「今天买回来怎么搭配做」的画面感（例：猪肉配白萝卜炖一锅，顺手蒸个山药蛋羹）。
+6. 严禁只罗列菜名不给理由。严禁推荐忌口食材（已登记忌口：%s）。
+7. 严禁编造档案里没有的病况或家庭成员。上面没写的信息就不要提，宁可少说。
+8. 全文不超过 200 字。
+9. 语气：就是在家庭群里说话的那个人。别用「根据您的体质」「建议您」「温馨提示」这类词，
    别堆「」和引号，别出现 AI、系统、录入、登记、档案 这些术语，也不要结尾加「有需要随时叫我」。""" % (
         fmt_now(dt_from_text(ctx["now"])), items,
-        profiles, events, EMPTY_LIST_LINE, recommend_n, taboos)
+        profiles, events, sc["tag"], sc["est_minutes"], sc["pace_rule"],
+        recent, EMPTY_LIST_LINE, recommend_n, taboos)
 
 
 def taboo_fix_user(prev_text, hit_words) -> str:
@@ -193,6 +225,23 @@ def _ts(now=None):
 def _stamp(now):
     now = _ts(now)
     return "%s 周%s %s" % (now.strftime("%Y-%m-%d"), _WEEK[now.weekday()], now.strftime("%H:%M"))
+
+
+def _day_label(date_text, now) -> str:
+    """目标日期说人话：今天/明天/后天/周六。解析不出来就空着，别硬报一个日子。"""
+    from datetime import datetime
+    try:
+        d = datetime.strptime(date_text, "%Y-%m-%d")
+    except Exception:
+        return ""
+    delta = (d.date() - now.date()).days
+    if delta <= 0:
+        return "今天"
+    if delta == 1:
+        return "明天"
+    if delta == 2:
+        return "后天"
+    return "周" + _WEEK[d.weekday()]
 
 
 def _expire_days(added, now):
@@ -314,25 +363,55 @@ def _plan_names(lines):
     return out[:6]
 
 
+def plan_suggest(lines):
+    """「铁棍山药（粉糯蒸着吃）、白萝卜」→ [{"name":..,"tag":..}, ...]。
+
+    括号里的属性是微标签的内容，模型漏写就只出品名——宁可空着也不替它编一句理由。
+    """
+    out = []
+    for ln in lines or []:
+        for seg in re.split(r"[、,，;；]", _BULLET.sub("", ln)):
+            seg = seg.strip()
+            if not seg:
+                continue
+            m = re.match(r"^(.{2,12}?)\s*[（(]([^）)]{2,14})[）)]$", seg)
+            if m:
+                name, tag = m.group(1).strip(), m.group(2).strip()
+            else:
+                name, tag = _PAREN.sub("", seg).strip(), ""
+            name = name.strip(" ·、")
+            if 1 < len(name) <= 12 and not any(x["name"] == name for x in out):
+                out.append({"name": name, "tag": tag})
+    return out[:6]
+
+
 def receipt_plan(ctx, text, now=None):
     """采购单小票：缺货区取库里的真实登记（带计划日），加购区从模型输出解析，理由整段进 note。
     解析不出任何可放的明细就返回 None，由调用方退回纯文字，别发一张空单。"""
     now = _ts(now)
+    sc = scene(now)
     secs = plan_sections(text)
-    missing = [{"name": i["item_name"] + (" " + i["quantity"] if i.get("quantity") else ""),
-                "date": (i.get("target_date") or "")[5:]}
-               for i in (ctx.get("items") or [])]
-    added = [{"name": n} for n in _plan_names(_real_lines(secs.get("【今天建议加购】")))]
+    missing = []
+    for i in (ctx.get("items") or []):
+        td = (i.get("target_date") or "")[:10]
+        label = _day_label(td, now) if td else ""
+        urgent = label == "今天"
+        missing.append({"name": i["item_name"] + (" " + i["quantity"] if i.get("quantity") else ""),
+                        "tag": "今日必买" if urgent else ("%s买" % label if label else "常规补货"),
+                        "urgent": urgent,
+                        "date": td[5:] if (label and not urgent) else ""})
+    added = plan_suggest(_real_lines(secs.get("【今天建议加购】")))
     why = " ".join(_real_lines(secs.get("【为什么这么买】")))
     if not (added or why):
         return None      # 只报得出缺货，说明这次提案没成，退回文字别发一张空单
     groups = []
     if missing:
-        groups.append({"label": "家里缺的", "items": missing})
+        groups.append({"label": "家里缺的", "kind": "need", "items": missing})
     if added:
-        groups.append({"label": "今天建议加购", "items": added})
+        groups.append({"label": "今天建议加购", "kind": "plus", "items": added})
     rec = {"action": "已配好", "title": "今日买菜单", "time": _stamp(now),
-           "rid": rid(now, "PL"), "groups": groups, "note_lines": 5}
+           "rid": rid(now, "PL"), "groups": groups, "note_lines": 5,
+           "scene_tag": sc["tag"], "est_minutes": sc["est_minutes"], "note_block": True}
     if why:
         rec["note"] = "为什么这么买：" + why
     dated = [i for i in (ctx.get("items") or []) if i.get("target_date")]

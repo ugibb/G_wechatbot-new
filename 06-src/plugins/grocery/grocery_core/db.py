@@ -53,6 +53,15 @@ CREATE TABLE IF NOT EXISTS family_context_events (
     status        TEXT NOT NULL DEFAULT 'pending'
 );
 CREATE INDEX IF NOT EXISTS idx_fce_active ON family_context_events(family_id, status, expire_ts);
+
+-- 提案里推荐过的加购菜，只用来做「近 5 天不重样」。不是清单，删了不影响业务。
+CREATE TABLE IF NOT EXISTS grocery_plan_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    family_id  TEXT NOT NULL DEFAULT 'default_home',
+    item_name  TEXT NOT NULL,
+    created_ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gpl_recent ON grocery_plan_log(family_id, created_ts);
 """
 
 _SPLIT = re.compile(r"[、,，;；/\s]+")
@@ -194,6 +203,34 @@ class Store:
         cur.update({"quantity": qty, "target_date": fmt_date(target), "expire_ts": expire})
         cur["renewed"] = True
         return cur
+
+    # ---------------- 提案去重 ----------------
+    def log_plan_items(self, names, family_id="default_home", keep_days=14) -> int:
+        """记下这次推荐过的加购菜。同一品名在保留窗口内只留最近一次，表不会长。"""
+        now = self._now()
+        cut = now - int(keep_days) * DAY
+        kept = 0
+        with self._lock, self._connect() as con:
+            for name in names or []:
+                name = (name or "").strip()
+                if not name:
+                    continue
+                con.execute("DELETE FROM grocery_plan_log WHERE family_id=? AND item_name=?"
+                            " AND created_ts>=?", (family_id, name, cut))
+                con.execute("INSERT INTO grocery_plan_log (family_id,item_name,created_ts)"
+                            " VALUES (?,?,?)", (family_id, name, now))
+                kept += 1
+            con.execute("DELETE FROM grocery_plan_log WHERE created_ts<?", (cut,))
+        return kept
+
+    def recent_plan_items(self, family_id="default_home", days=5) -> list:
+        """近 N 天推荐过的加购菜名——用来堵「天天推西兰花」的审美疲劳。"""
+        cut = self._now() - int(days) * DAY
+        with self._connect() as con:
+            rows = con.execute("SELECT item_name, MAX(created_ts) AS ts FROM grocery_plan_log"
+                               " WHERE family_id=? AND created_ts>=? GROUP BY item_name"
+                               " ORDER BY ts DESC", (family_id, cut)).fetchall()
+        return [r["item_name"] for r in rows]
 
     # ---------------- 家庭档案 ----------------
     def profiles(self, family_id="default_home") -> list:
