@@ -237,8 +237,14 @@ try:
           any(l.startswith("○ ") for l in plain.split("\n")) and any(l.startswith("+ ") for l in plain.split("\n")),
           plain)
     check("降级文字带属性微标签", "排骨（炖汤）" in plain, plain)
+    check("没区别的项右侧留白",
+          sum(1 for i in rec["groups"][0]["items"] if not i["tag"]) == 3, rec["groups"][0]["items"])
+    t0 = datetime.datetime(2026, 12, 18, 15, 52, 0)
+    check("同秒两张不同的票不撞号", P.rid(t0, "PL", "猪肉、鸡蛋") != P.rid(t0, "PL", "牛奶、鸡翅"))
+    check("同一份内容编号稳定", P.rid(t0, "PL", "a") == P.rid(t0, "PL", "a"))
     check("降级文字保留两组小标题", "家里缺的（4 样）" in plain and "今天建议加购（3 样）" in plain, plain)
-    check("降级文字保留理由与汇总", "山药排骨汤" in plain and "过期自动划掉" in plain, plain)
+    check("降级文字保留理由与汇总", "山药排骨汤" in plain and "缺 4 样" in plain, plain)
+    check("汇总行短到一行放得下", len(rec["footer"]) <= 24, rec["footer"])
     for it in rec["groups"][0]["items"] + rec["groups"][1]["items"]:
         check("降级不漏明细：%s" % it["name"], it["name"] in plain, plain)
     old = P.receipt_add(core.add_items("香菜 2斤")["added"])
