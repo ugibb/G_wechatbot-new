@@ -1568,12 +1568,35 @@ def _process_todos() -> None:
             _log(f"待办 #{todo['id']} 发送失败，已退回待处理：{why}", "warning")
 
 
+def _cmd_plugin(item: dict) -> tuple[bool, str]:
+    """在机器人进程里跑一条插件指令，等价于对方在微信里发这句话。
+
+    补发（断连期间丢掉的回答）和排查（不用真发消息就能试 /买菜）都得走这条：
+    插件的领域逻辑和发送能力只活在 bot 进程内，外部进程自己 new 一个 host 是假的。
+    """
+    payload = item.get("payload") or {}
+    cmd = str(payload.get("cmd") or "").strip()
+    arg = str(payload.get("arg") or "").strip()
+    who = item.get("chat_name") or payload.get("chat_name") or ""
+    if not cmd.startswith("/") or not who:
+        return False, "缺少指令或联系人"
+    try:
+        from plugins import _loader as _plg
+        if _plg.try_handle_command(cmd, arg, who):
+            return True, f"已执行 {cmd}"
+        return False, "没有插件接这条指令"
+    except Exception as e:
+        return False, f"指令执行失败: {e}"
+
+
 def _process_outbox() -> None:
     for item in store.claim_outbox():
         kind = item.get("kind")
         try:
             if kind == "send":
                 ok, result = _cmd_send(item)
+            elif kind == "plugin_cmd":
+                ok, result = _cmd_plugin(item)
             elif kind == "refresh_contacts":
                 ok, result = _cmd_refresh_contacts()
             elif kind == "learn_style":
