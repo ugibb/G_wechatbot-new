@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 家庭买菜小票 · 交互原型</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg-warm: #f2f1ec;
+      --paper-bg: #ffffff;
+      --ink-primary: #1f2328;
+      --ink-muted: #6e7781;
+      --ink-light: #9ca3af;
+      --accent-green: #2d6a4f;
+      --accent-green-soft: #e9f2ed;
+      --accent-amber: #b45309;
+      --accent-amber-soft: #fef3c7;
+      --dash-color: #d6d3cb;
+    }
+
+    body {
+      background-color: var(--bg-warm);
+      color: var(--ink-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      /* 细腻的纸感噪点纹理背景 */
+      background-image: radial-gradient(rgba(31, 35, 40, 0.03) 1px, transparent 0);
+      background-size: 20px 20px;
+    }
+
+    /* 等宽数字与流水号字体 */
+    .font-mono-receipt {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    /* 小票主体容器与真实纸张阴影 */
+    .receipt-wrapper {
+      filter: drop-shadow(0 16px 28px rgba(31, 35, 40, 0.07)) drop-shadow(0 2px 6px rgba(31, 35, 40, 0.04));
+      transform-origin: top center;
+      transition: transform 0.3s ease, opacity 0.3s ease;
+    }
+
+    /* 顶部锯齿边 */
+    .receipt-edge-top {
+      height: 12px;
+      width: 100%;
+      background-image:
+        linear-gradient(135deg, var(--paper-bg) 50%, transparent 50%),
+        linear-gradient(225deg, var(--paper-bg) 50%, transparent 50%);
+      background-position: 0 0;
+      background-size: 16px 16px;
+      background-repeat: repeat-x;
+      transform: rotate(180deg);
+    }
+
+    /* 底部锯齿边 */
+    .receipt-edge-bottom {
+      height: 12px;
+      width: 100%;
+      background-image:
+        linear-gradient(135deg, var(--paper-bg) 50%, transparent 50%),
+        linear-gradient(225deg, var(--paper-bg) 50%, transparent 50%);
+      background-position: 0 0;
+      background-size: 16px 16px;
+      background-repeat: repeat-x;
+    }
+
+    /* 细腻的虚线分隔 */
+    .receipt-dashed {
+      border-top: 1px dashed var(--dash-color);
+    }
+
+    /* 列表项点击态过渡 */
+    .item-row {
+      transition: background-color 0.2s ease, opacity 0.25s ease;
+    }
+    .item-row.checked .item-name {
+      text-decoration: line-through;
+      color: var(--ink-light);
+    }
+    .item-row.checked .item-tag {
+      opacity: 0.45;
+    }
+
+    /* 手撕小票动画 */
+    @keyframes tearOffPaper {
+      0% {
+        transform: translateY(0) rotate(0deg);
+        opacity: 1;
+      }
+      18% {
+        transform: translateY(-4px) rotate(-0.8deg);
+        opacity: 1;
+      }
+      35% {
+        transform: translateY(10px) rotate(1.2deg);
+        opacity: 0.96;
+      }
+      100% {
+        transform: translateY(120px) rotate(6deg) scale(0.95);
+        opacity: 0;
+      }
+    }
+
+    .animate-tear {
+      animation: tearOffPaper 0.72s cubic-bezier(0.32, 0.08, 0.24, 1) forwards;
+    }
+
+    /* 重新打印出纸动画 */
+    @keyframes printInPaper {
+      0% {
+        transform: translateY(-24px) scale(0.98);
+        opacity: 0;
+      }
+      100% {
+        transform: translateY(0) scale(1);
+        opacity: 1;
+      }
+    }
+
+    .animate-print {
+      animation: printInPaper 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* 顶部切换胶囊 */
+    .mode-pill {
+      transition: all 0.2s ease;
+    }
+    .mode-pill.active {
+      background-color: var(--ink-primary);
+      color: #ffffff;
+      box-shadow: 0 2px 8px rgba(31, 35, 40, 0.14);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center px-4 py-8 md:py-12">
+
+  <!-- 顶部极简场景切换栏 -->
+  <div class="w-full max-w-[400px] mb-6 flex flex-col items-center gap-3">
+    <div class="text-[11px] tracking-[0.18em] text-[#6e7781] uppercase font-mono-receipt">
+      AI Family Grocery Receipt · Prototype
+    </div>
+    <div class="inline-flex items-center p-1 bg-[#e8e6df] rounded-full border border-[#dcd9d0] w-full justify-between" role="tablist">
+      <button onclick="switchMode('friday')" id="pill-friday" class="mode-pill active flex-1 text-[12px] font-medium py-1.5 px-2.5 rounded-full whitespace-nowrap">
+        周五暖身版
+      </button>
+      <button onclick="switchMode('weekday')" id="pill-weekday" class="mode-pill flex-1 text-[12px] font-medium text-[#57606a] py-1.5 px-2.5 rounded-full whitespace-nowrap hover:text-[#1f2328]">
+        工作日快手版
+      </button>
+      <button onclick="switchMode('empty')" id="pill-empty" class="mode-pill flex-1 text-[12px] font-medium text-[#57606a] py-1.5 px-2.5 rounded-full whitespace-nowrap hover:text-[#1f2328]">
+        空清单兜底
+      </button>
+    </div>
+  </div>
+
+  <!-- 主小票区域 -->
+  <div class="w-full max-w-[400px] relative min-h-[540px] flex flex-col items-center">
+
+    <!-- 仿真小票卡片 -->
+    <div id="receiptCard" class="receipt-wrapper w-full animate-print">
+      <!-- 顶部锯齿 -->
+      <div class="receipt-edge-top"></div>
+
+      <!-- 纸张主体 -->
+      <div class="bg-white px-6 pt-5 pb-6 text-[#1f2328]">
+
+        <!-- 顶部栏 -->
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h1 class="text-[19px] font-bold tracking-tight text-[#1f2328] leading-snug">
+              家庭菜篮子 · 今日小票
+            </h1>
+            <p id="receiptDate" class="text-[12px] text-[#6e7781] mt-1">
+              2026年12月18日 星期五
+            </p>
+          </div>
+          <span id="receiptNo" class="font-mono-receipt text-[11px] text-[#6e7781] bg-[#f7f6f2] px-2 py-0.5 rounded border border-[#ebe8e0] shrink-0 mt-0.5">
+            NO.1218-E24
+          </span>
+        </div>
+
+        <!-- 场景微标签 + 动态计数 -->
+        <div class="flex items-center justify-between mt-3.5">
+          <span id="sceneTag" class="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#e9f2ed] text-[#2d6a4f] border border-[#cde3d7]">
+            <span class="w-1.5 h-1.5 rounded-full bg-[#2d6a4f]"></span>
+            冬日暖身版
+          </span>
+          <span id="pendingCount" class="text-[12px] font-mono-receipt text-[#6e7781]">
+            • 7 样待购
+          </span>
+        </div>
+
+        <!-- 虚线分隔 -->
+        <div class="receipt-dashed my-4"></div>
+
+        <!-- 分区 01：家里缺的 -->
+        <div>
+          <div class="flex items-center justify-between mb-2.5">
+            <h2 class="text-[12px] font-semibold text-[#2d6a4f] tracking-wide">
+              01 / 家里缺的（你记下的）
+            </h2>
+            <span id="neededSummary" class="text-[11px] text-[#9ca3af] font-mono-receipt">4 样</span>
+          </div>
+          <div id="neededList" class="space-y-1">
+            <!-- JS 渲染 -->
+          </div>
+        </div>
+
+        <!-- 虚线分隔 -->
+        <div class="receipt-dashed my-4"></div>
+
+        <!-- 分区 02：今天顺手加购 -->
+        <div>
+          <div class="flex items-center justify-between mb-2.5">
+            <h2 class="text-[12px] font-semibold text-[#2d6a4f] tracking-wide">
+              02 / 今天顺手加购（为你配齐）
+            </h2>
+            <span id="suggestedSummary" class="text-[11px] text-[#9ca3af] font-mono-receipt">3 样</span>
+          </div>
+          <div id="suggestedList" class="space-y-1">
+            <!-- JS 渲染 -->
+          </div>
+        </div>
+
+        <!-- 虚线分隔 -->
+        <div class="receipt-dashed my-4"></div>
+
+        <!-- 分区 03：今日主理人批注 -->
+        <div class="bg-[#f8f7f3] border border-[#eceae2] rounded-xl px-4 py-3.5">
+          <div class="flex items-center gap-1.5 mb-1.5">
+            <span class="text-[11px] font-semibold text-[#1f2328] tracking-wide">今日主理人批注</span>
+            <span id="noteBadge" class="text-[10px] text-[#6e7781] font-mono-receipt">· 一句话理由</span>
+          </div>
+          <p id="chiefNote" class="text-[13px] leading-[1.68] text-[#374151]">
+            周五不想折腾：猪肉配白萝卜炖一锅，顺手蒸个山药蛋羹，大人省事、两个娃也爱吃。鸡翅今天买完腌上，明天烤。
+          </p>
+        </div>
+
+        <!-- 虚线分隔 -->
+        <div class="receipt-dashed mt-4 mb-3"></div>
+
+        <!-- 底部栏 -->
+        <div class="flex items-center justify-between text-[11px] text-[#6e7781]">
+          <span id="estTime" class="font-mono-receipt">预计逛完：15分钟</span>
+          <span>过期自动划掉，免清</span>
+        </div>
+      </div>
+
+      <!-- 底部锯齿 -->
+      <div class="receipt-edge-bottom"></div>
+    </div>
+
+    <!-- 手撕完成后的柔和存档提示 -->
+    <div id="archivedState" class="hidden w-full bg-white/80 backdrop-blur-sm border border-dashed border-[#cfccc2] rounded-2xl px-6 py-12 text-center shadow-sm mt-6 animate-print">
+      <div class="w-11 h-11 rounded-full bg-[#e9f2ed] text-[#2d6a4f] flex items-center justify-center mx-auto mb-3 text-lg">
+        ✓
+      </div>
+      <h3 class="text-[15px] font-semibold text-[#1f2328]">这张小票已撕下存档</h3>
+      <p class="text-[12.5px] text-[#6e7781] mt-1.5 leading-relaxed">
+        本次购买记录已同步至家庭短期记忆，<br />
+        近 5 天内不会再为你重复推荐相同的加购菜。
+      </p>
+      <button onclick="reprintReceipt()" class="mt-5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#2d6a4f] bg-[#e9f2ed] hover:bg-[#dcebe3] px-4 py-2 rounded-full transition">
+        <span>↺</span> 重新打印今日小票
+      </button>
+    </div>
+
+    <!-- 底部操作按钮：手撕小票 -->
+    <div id="actionBar" class="mt-6 flex items-center justify-center gap-3 w-full">
+      <button onclick="tearReceipt()" class="group inline-flex items-center gap-2 text-[13px] font-medium text-[#1f2328] bg-white hover:bg-[#1f2328] hover:text-white border border-[#d6d3cb] hover:border-[#1f2328] px-5 py-2.5 rounded-full shadow-sm transition-all duration-200">
+        <span class="text-[#6e7781] group-hover:text-amber-300 transition-colors">✂</span>
+        <span>撕下这张小票 / 买完存档</span>
+      </button>
+    </div>
+
+  </div>
+
+  <!-- 底部轻量提示 -->
+  <p class="mt-6 text-[11px] text-[#8c9197] text-center max-w-[360px] leading-relaxed">
+    点击任意食材前的圆圈或加号，即可体验逛菜场时的划选核对感。
+  </p>
+
+  <script>
+    // 三种场景的数据定义
+    const SCENARIOS = {
+      friday: {
+        receiptNo: "NO.1218-E24",
+        date: "2026年12月18日 星期五",
+        sceneTag: "冬日暖身版",
+        estTime: "预计逛完：15分钟",
+        noteBadge: "· 一句话理由",
+        note: "周五不想折腾：猪肉配白萝卜炖一锅，顺手蒸个山药蛋羹，大人省事、两个娃也爱吃。鸡翅今天买完腌上，明天烤。",
+        needed: [
+          { id: "f-n1", name: "猪肉", tag: "常规补货", urgent: false, checked: false },
+          { id: "f-n2", name: "鸡蛋", tag: "常规补货", urgent: false, checked: false },
+          { id: "f-n3", name: "牛奶", tag: "常规补货", urgent: false, checked: false },
+          { id: "f-n4", name: "鸡翅", tag: "今日必买", urgent: true, checked: false }
+        ],
+        suggested: [
+          { id: "f-s1", name: "铁棍山药", tag: "根茎 · 替换西兰花", checked: false },
+          { id: "f-s2", name: "白萝卜", tag: "应季 · 煮汤解腻", checked: false },
+          { id: "f-s3", name: "嫩豆腐", tag: "滑嫩 · 娃好入口", checked: false }
+        ]
+      },
+      weekday: {
+        receiptNo: "NO.1216-A08",
+        date: "2026年12月16日 星期三",
+        sceneTag: "工作日快手版",
+        estTime: "预计逛完：10分钟",
+        noteBadge: "· 20分钟出锅",
+        note: "周三下班晚，不适合慢炖：牛肉滑嫩好熟，配芦笋快炒 5 分钟出锅；再煮个紫菜虾皮蛋花汤，两个娃喝着暖胃。",
+        needed: [
+          { id: "w-n1", name: "牛奶", tag: "常规补货", urgent: false, checked: false },
+          { id: "w-n2", name: "小葱", tag: "常规补货", urgent: false, checked: false },
+          { id: "w-n3", name: "鲜虾仁", tag: "今日必买", urgent: true, checked: false }
+        ],
+        suggested: [
+          { id: "w-s1", name: "牛里脊", tag: "快手 · 滑炒即熟", checked: false },
+          { id: "w-s2", name: "嫩芦笋", tag: "脆爽 · 补充纤维", checked: false },
+          { id: "w-s3", name: "无沙紫菜", tag: "常备 · 快手热汤", checked: false }
+        ]
+      },
+      empty: {
+        receiptNo: "NO.1218-000",
+        date: "2026年12月18日 星期五",
+        sceneTag: "空清单兜底",
+        estTime: "预计逛完：按需",
+        noteBadge: "· 坦诚提示",
+        note: "这几天家里还没记缺啥，我就不瞎编菜单啦。如果刚好顺路逛超市，可以先看看油盐酱醋和鸡蛋够不够；想补什么随时在微信或客厅喊我一声。",
+        needed: [],
+        suggested: [
+          { id: "e-s1", name: "鸡蛋", tag: "常备 · 建议自查", checked: false },
+          { id: "e-s2", name: "牛奶", tag: "常备 · 建议自查", checked: false }
+        ]
+      }
+    };
+
+    let currentMode = "friday";
+    let state = JSON.parse(JSON.stringify(SCENARIOS[currentMode]));
+
+    // 渲染小票内容
+    function renderReceipt() {
+      document.getElementById("receiptNo").textContent = state.receiptNo;
+      document.getElementById("receiptDate").textContent = state.date;
+      document.getElementById("estTime").textContent = state.estTime;
+      document.getElementById("noteBadge").textContent = state.noteBadge;
+      document.getElementById("chiefNote").textContent = state.note;
+
+      const sceneTagEl = document.getElementById("sceneTag");
+      sceneTagEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-[#2d6a4f]"></span>${state.sceneTag}`;
+
+      // 计算剩余待购总数
+      const allItems = [...state.needed, ...state.suggested];
+      const remaining = allItems.filter(i => !i.checked).length;
+      const pendingEl = document.getElementById("pendingCount");
+      if (allItems.length === 0) {
+        pendingEl.textContent = "• 暂无待购";
+      } else if (remaining === 0) {
+        pendingEl.textContent = "• 全部已购齐";
+        pendingEl.classList.add("text-[#2d6a4f]", "font-semibold");
+      } else {
+        pendingEl.textContent = `• ${remaining} 样待购`;
+        pendingEl.classList.remove("text-[#2d6a4f]", "font-semibold");
+      }
+
+      // 渲染 01 家里缺的
+      const neededListEl = document.getElementById("neededList");
+      document.getElementById("neededSummary").textContent = `${state.needed.length} 样`;
+
+      if (state.needed.length === 0) {
+        neededListEl.innerHTML = `
+          <div class="text-[12.5px] text-[#9ca3af] italic py-3 px-2 bg-[#faf9f5] rounded-lg text-center border border-dashed border-[#e5e2d9]">
+            这几天没记缺货，先放空休息一下～
+          </div>
+        `;
+      } else {
+        neededListEl.innerHTML = state.needed.map(item => `
+          <button type="button" onclick="toggleItem('needed', '${item.id}')"
+            class="item-row w-full flex items-center justify-between py-2 px-2 -mx-2 rounded-lg hover:bg-[#f7f6f2] text-left ${item.checked ? 'checked' : ''}">
+            <div class="flex items-center gap-2.5">
+              ${item.checked
+                ? `<span class="w-4 h-4 rounded-full bg-[#2d6a4f] text-white flex items-center justify-center text-[10px] shrink-0">✓</span>`
+                : `<span class="w-4 h-4 rounded-full border border-[#9ca3af] bg-white shrink-0"></span>`
+              }
+              <span class="item-name text-[14.5px] font-medium text-[#1f2328]">${item.name}</span>
+            </div>
+            ${item.urgent
+              ? `<span class="item-tag text-[10.5px] font-medium text-[#b45309] bg-[#fef3c7] border border-[#fde68a] px-2 py-0.5 rounded font-mono-receipt">今日必买</span>`
+              : `<span class="item-tag text-[11px] text-[#6e7781]">${item.tag}</span>`
+            }
+          </button>
+        `).join("");
+      }
+
+      // 渲染 02 今天顺手加购
+      const suggestedListEl = document.getElementById("suggestedList");
+      document.getElementById("suggestedSummary").textContent = `${state.suggested.length} 样`;
+
+      suggestedListEl.innerHTML = state.suggested.map(item => `
+        <button type="button" onclick="toggleItem('suggested', '${item.id}')"
+          class="item-row w-full flex items-center justify-between py-2 px-2 -mx-2 rounded-lg hover:bg-[#f7f6f2] text-left ${item.checked ? 'checked' : ''}">
+          <div class="flex items-center gap-2.5">
+            ${item.checked
+              ? `<span class="w-4 h-4 rounded-full bg-[#2d6a4f] text-white flex items-center justify-center text-[10px] shrink-0">✓</span>`
+              : `<span class="w-4 h-4 rounded-full bg-[#e9f2ed] text-[#2d6a4f] flex items-center justify-center text-[13px] font-medium leading-none shrink-0">+</span>`
+            }
+            <span class="item-name text-[14.5px] font-medium text-[#1f2328]">${item.name}</span>
+          </div>
+          <span class="item-tag text-[11px] text-[#6e7781]">${item.tag}</span>
+        </button>
+      `).join("");
+    }
+
+    // 切换已购/未购状态
+    function toggleItem(group, id) {
+      const target = state[group].find(item => item.id === id);
+      if (target) {
+        target.checked = !target.checked;
+        renderReceipt();
+      }
+    }
+
+    // 切换场景模式
+    function switchMode(mode) {
+      if (currentMode === mode && document.getElementById("receiptCard").classList.contains("hidden") === false) return;
+      currentMode = mode;
+      state = JSON.parse(JSON.stringify(SCENARIOS[mode]));
+
+      // 更新顶部胶囊样式
+      ["friday", "weekday", "empty"].forEach(m => {
+        const pill = document.getElementById(`pill-${m}`);
+        if (m === mode) {
+          pill.classList.add("active");
+          pill.classList.remove("text-[#57606a]");
+        } else {
+          pill.classList.remove("active");
+          pill.classList.add("text-[#57606a]");
+        }
+      });
+
+      // 确保小票可见并重新触发进场动画
+      reprintReceipt();
+    }
+
+    // 手撕小票动画
+    function tearReceipt() {
+      const card = document.getElementById("receiptCard");
+      const actionBar = document.getElementById("actionBar");
+      const archived = document.getElementById("archivedState");
+
+      card.classList.remove("animate-print");
+      card.classList.add("animate-tear");
+      actionBar.style.opacity = "0";
+      actionBar.style.pointerEvents = "none";
+
+      setTimeout(() => {
+        card.classList.add("hidden");
+        card.classList.remove("animate-tear");
+        actionBar.classList.add("hidden");
+        archived.classList.remove("hidden");
+      }, 720);
+    }
+
+    // 重新打印今日小票
+    function reprintReceipt() {
+      const card = document.getElementById("receiptCard");
+      const actionBar = document.getElementById("actionBar");
+      const archived = document.getElementById("archivedState");
+
+      archived.classList.add("hidden");
+      card.classList.remove("hidden", "animate-tear");
+      actionBar.classList.remove("hidden");
+      actionBar.style.opacity = "1";
+      actionBar.style.pointerEvents = "auto";
+
+      // 重新渲染并触发出纸动画
+      renderReceipt();
+      void card.offsetWidth; // 强制重绘以重新播放动画
+      card.classList.add("animate-print");
+    }
+
+    // 初始化渲染
+    renderReceipt();
+  </script>
+</body>
+</html>
