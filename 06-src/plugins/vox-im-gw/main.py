@@ -61,7 +61,8 @@ def _log():
 
 DEFAULTS = {
     "enabled": True,
-    "base_url": "http://192.168.3.50:8000",
+    # 占位默认值：真实网关地址在 data/settings.json（不入库），每台机器自配
+    "base_url": "http://127.0.0.1:8000",
     "token": "",
     "mode": "mirror",
     "pull_interval_s": 30,
@@ -277,7 +278,10 @@ def on_incoming(ctx):
         source = str(row.get("source") or "").strip() or None
 
     payload = {"channel": "wechat", "chat": chat, "text": content, "via": "wxauto",
-               "sender": str(ctx.get("sender") or "")}
+               "sender": str(ctx.get("sender") or ""),
+               # 原值透传 contacts.auto_reply（0/1/2），投不投不看它；
+               # 由 L2 决定「收录上下文但不回话」，保证 L3 聊天流不断。
+               "auto_reply": _host.auto_reply(chat)}
     if source:
         payload["source"] = source
     if chat_wxid:

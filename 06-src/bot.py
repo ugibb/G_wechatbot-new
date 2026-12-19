@@ -1694,6 +1694,13 @@ def message_listener(msg, chat):
                 voicetext = (_plg_ctx.get("content") or "").strip()
             except Exception as _plg_err:
                 logger.debug(f"插件语音转写调度失败(忽略): {_plg_err}")
+        if voicetext:
+            try:
+                import assistant_bridge as _ab
+                _ab.attach_recognition(who, getattr(msg, "local_id", None),
+                                       voicetext, "whisper-stt")
+            except Exception:
+                pass
         # 语音取不到文字是常态（兼容层不做语音转文字），但「为什么没有」有分别：
         # 微信没把音频落盘 vs 库/索引读不到。附一句说明，别让模型以为用户没说话。
         voice_note = ''
@@ -1710,9 +1717,21 @@ def message_listener(msg, chat):
         original_content = (f"[卡片链接]: {cardurl}")
 
     if msgtype == 'quote':
-        # 引用消息处理
+        # 引用消息处理：开关开启时媒体引用走 quote_resolver（复用缓存/补解析），
+        # 文本等其它引用维持朴素拼接
         quoted_msg = msg.quote_content
-        if quoted_msg:
+        resolved = None
+        if get_dynamic_config('ENABLE_QUOTE_MEDIA_RESOLUTION', False):
+            try:
+                import quote_resolver
+                resolved = quote_resolver.resolve(
+                    msg, who, recognize_image,
+                    image_enabled=ENABLE_IMAGE_RECOGNITION)
+            except Exception as quote_err:
+                logger.warning(f"引用媒体解析失败(降级朴素引用): {quote_err}")
+        if resolved:
+            original_content = f"{resolved}: {msg.content}"
+        elif quoted_msg:
             original_content = f"[引用<{quoted_msg}>消息]: {msg.content}"
         else:
             original_content = msg.content
@@ -1908,7 +1927,7 @@ LLM_HTTP_TIMEOUT = 180   # 识图这类多模态调用比抓网页慢得多，�
                          # requests 不传 timeout 是"永远等"，一个不响应的端点会挂死这个线程
 
 
-def recognize_image(image_path, is_emoji=False):
+def recognize_image(image_path, is_emoji=False, timeout=None):
     """调 OpenAI 兼容的视觉接口识别图片/表情包，返回描述文本。
 
     接口地址/模型/Key 都取「图片与表情包识别配置」里的那一组（config.py 里的
@@ -1953,7 +1972,7 @@ def recognize_image(image_path, is_emoji=False):
         }
         
         response = requests.post(f"{MOONSHOT_BASE_URL}/chat/completions", headers=headers,
-                                 json=data, timeout=LLM_HTTP_TIMEOUT)
+                                 json=data, timeout=LLM_HTTP_TIMEOUT if timeout is None else timeout)
         if response.status_code != 200:
             # 换服务商时最容易踩请求体不合规（例如图片没放在 user 消息里），
             # raise_for_status 的异常不带响应体，这里把服务端原文打出来
@@ -2587,6 +2606,13 @@ def handle_wxauto_message(msg, who):
             logger.info(f"开始识别图片/表情 - 用户 {username}: {img_path}")
             # 调用识别函数
             recognized_text = recognize_image(img_path, is_emoji=is_emoji)
+            if recognized_text and not is_emoji:
+                try:
+                    import assistant_bridge as _ab
+                    _ab.attach_recognition(who, getattr(msg, "local_id", None),
+                                           recognized_text, "vision")
+                except Exception:
+                    pass
             # 使用识别结果或回退占位符更新 processed_content
             processed_content = recognized_text if recognized_text else ("[图片]" if not is_emoji else "[动画表情]")
             # 群聊里图片/表情的发送者会被上面的识别结果覆盖掉，这里补回来。
@@ -2713,7 +2739,18 @@ def process_user_messages(user_id):
 
     # 检查是否为主动消息
     is_auto_message = "触发主动发消息：" in merged_message
-    
+
+    # 「不自动回复」前置到生成前：留档/指令/网关/插件钩子已在前段完成，
+    # 这里直接结束，不再烧联网判定与生成的 Token（判定异常则按原流程继续）
+    if not is_auto_message:
+        try:
+            import assistant_bridge as _ab
+            if _ab.should_drop(username):
+                logger.info(f"助手：「{username}」设为不自动回复，生成前结束（消息已留档）。")
+                return
+        except Exception as _ab_err:
+            logger.warning(f"助手不回复判定失败（按原流程继续）: {_ab_err}")
+
     reply = None
     online_info = None
 
@@ -2783,28 +2820,23 @@ def process_user_messages(user_id):
             if "## 记忆片段" in reply:
                 logger.info(f"回复包含记忆片段标记，已屏蔽发送给用户 {user_id}。")
             else:
-                # --- 助手：不回复的直接丢弃；需要确认的挂成待办由 WebUI 决定是否发送 ---
+                # --- 助手：需要确认的挂成待办由 WebUI 决定是否发送 ---
+                # （「不自动回复」已在生成前拦截，此处不再重复判 drop）
                 held = False
-                dropped = False
                 if not is_auto_message:
                     try:
                         import assistant_bridge as _ab
-                        dropped = _ab.should_drop(username)
-                        if dropped:
-                            logger.info(f"助手：「{username}」设为不自动回复，本条回复已丢弃（消息仍有记录）。")
-                        else:
-                            held, hold_tags = _ab.should_hold(username, assistant_original, reply)
-                            if held:
-                                _ab.hold_reply(username, assistant_original, reply,
-                                               sender=sender_name,
-                                               is_group=is_user_group_chat(username),
-                                               tags=hold_tags)
+                        held, hold_tags = _ab.should_hold(username, assistant_original, reply)
+                        if held:
+                            _ab.hold_reply(username, assistant_original, reply,
+                                           sender=sender_name,
+                                           is_group=is_user_group_chat(username),
+                                           tags=hold_tags)
                     except Exception as _ab_err:
                         logger.warning(f"助手待确认判定失败（按原逻辑直接发送）: {_ab_err}")
                         held = False
-                        dropped = False
 
-                if not held and not dropped:
+                if not held:
                     # === 插件系统：on_before_send 可改写/拦截；发送后 on_after_send（异步） ===
                     _plg_ctx = None
                     _plg_block = False
@@ -5248,6 +5280,14 @@ def main():
         # 启动插件系统（语音/生图/工具等；单个插件故障不影响机器人）
         try:
             from plugins import _loader as _plg
+
+            def _plugin_contact_auto_reply(chat):
+                try:
+                    import assistant_bridge as _ab
+                    return _ab.get_auto_reply(chat)
+                except Exception:
+                    return 1
+
             _plg.init_host(
                 wx=wx, logger=logger,
                 send_text=lambda user, text: send_reply(user, user, user, '', text),
@@ -5258,6 +5298,7 @@ def main():
                                                               is_summary=True),
                 vision=recognize_image,
                 get_config=get_dynamic_config,
+                contact_auto_reply=_plugin_contact_auto_reply,
             )
             _plg.load_all()
         except Exception as _plg_err:

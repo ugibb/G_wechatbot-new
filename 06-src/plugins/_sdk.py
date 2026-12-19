@@ -70,6 +70,14 @@ class Host:
         fn = self._caps.get("get_config")
         return fn(key, default) if fn else default
 
+    def auto_reply(self, chat: str) -> int:
+        """contacts.auto_reply 原值（0/1/2）；能力不可用时按 1（自动回复）放行。"""
+        fn = self._caps.get("contact_auto_reply")
+        try:
+            return int(fn(chat)) if fn else 1
+        except Exception:
+            return 1
+
     # ---------- 持久化（两进程都可用，读写 plugins/<id>/data/settings.json） ----------
     def settings(self) -> dict:
         try:

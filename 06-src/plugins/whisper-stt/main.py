@@ -71,6 +71,13 @@ def _transcribe(path, cfg):
     return text
 
 
+def transcribe_file(path):
+    """供宿主引用解析复用：转写已归档的 wav。不可用/失败抛异常，调用方降级。"""
+    if not _host or _fail_count >= 5:
+        raise RuntimeError("whisper-stt 不可用")
+    return _transcribe(path, _cfg())
+
+
 def on_startup(host):
     global _host
     _host = host

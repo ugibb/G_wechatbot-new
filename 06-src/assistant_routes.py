@@ -1350,6 +1350,11 @@ def register_assistant_routes(app):
                     {"key": "GROUP_CHAT_RESPONSE_PROBABILITY", "label": "触发后的回复概率（%）", "type": "int",
                      "min": 0, "max": 100, "hint": "100 = 每次触发都回"},
                 ]},
+                {"id": "quote", "title": "引用消息", "hint": "对方引用图片/语音时，模型能看到什么", "fields": [
+                    {"key": "ENABLE_QUOTE_MEDIA_RESOLUTION", "label": "解析被引用的媒体内容", "type": "bool",
+                     "hint": "开启后引用的图片/语音优先复用之前的识别结果；没有缓存会对归档本体补做一次识别"
+                             "（旧图送视觉 API，语音本地转写）。即时生效无需重启；视频暂只显示占位"},
+                ]},
                 {"id": "typing", "title": "回复节奏", "hint": "模拟真人打字，也决定连续消息怎么合并", "fields": [
                     {"key": "QUEUE_WAITING_TIME", "label": "连续消息合并等待（秒）", "type": "int", "min": 0, "max": 120},
                     {"key": "AVERAGE_TYPING_SPEED", "label": "打字基准速度（秒/字）", "type": "float", "min": 0, "max": 3},

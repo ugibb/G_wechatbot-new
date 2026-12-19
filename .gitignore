@@ -64,3 +64,6 @@ release-*.md
 # 真实监听名单与本地配置，不再入库（模板：06-src/config.example.py）
 06-src/config.py
 06-src/config.py.lock
+
+# wechatauto UIA 运行日志（调试产物，不入库）
+06-src/@AutomationLog.txt

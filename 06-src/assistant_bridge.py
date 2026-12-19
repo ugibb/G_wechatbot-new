@@ -382,6 +382,69 @@ def _quote_by_time(chat_name: str, kind: str, ts: int) -> tuple[str, str]:
     return "", ""
 
 
+def _quote_original(chat_name: str, ref: dict) -> dict | None:
+    """查被引用消息的留档原行：md5 优先，其次引用时间±3s＋类型。
+
+    与 _quote_thumb 不同，不要求 media_path 非空——本体下载失败时
+    识别文本缓存仍可能在，引用解析优先吃缓存。
+    """
+    if not chat_name or not ref:
+        return None
+    try:
+        con = store._connect()
+        try:
+            row = None
+            md5 = str(ref.get("md5") or "")
+            if md5:
+                row = con.execute(
+                    "SELECT id, msg_type, media_path, media_meta FROM messages "
+                    "WHERE chat_name=? AND (xml LIKE ? OR payload LIKE ?) "
+                    "ORDER BY ts DESC LIMIT 1",
+                    (chat_name, f'%md5="{md5}"%', f'%md5="{md5}"%')).fetchone()
+            if row is None:
+                kind = str(ref.get("kind") or "")
+                ts = int(ref.get("rts") or 0)
+                if kind and ts:
+                    row = con.execute(
+                        "SELECT id, msg_type, media_path, media_meta FROM messages "
+                        "WHERE chat_name=? AND msg_type=? AND ABS(ts-?)<=3 "
+                        "ORDER BY ABS(ts-?) LIMIT 1",
+                        (chat_name, kind, ts, ts)).fetchone()
+            return dict(row) if row else None
+        finally:
+            con.close()
+    except Exception:
+        return None
+
+
+def attach_recognition(chat_name: str, local_id, text: str, source: str) -> None:
+    """把识图/语音转写文本回写进原消息 media_meta（尽力而为，绝不影响主流程）。
+
+    之后这条媒体被引用时 quote_resolver 直接复用，不再调模型。
+    """
+    if not chat_name or local_id is None or not text:
+        return
+    try:
+        con = store._connect()
+        try:
+            row = con.execute(
+                "SELECT id, media_meta FROM messages WHERE chat_name=? AND local_id=? "
+                "ORDER BY ts DESC LIMIT 1", (chat_name, int(local_id))).fetchone()
+            if not row:
+                return
+            meta = store._json_loads(row["media_meta"] or "{}", {}) or {}
+            meta["recognized_text"] = str(text)[:2000]
+            meta["recognized_source"] = source
+            meta["recognized_ts"] = int(time.time())
+            con.execute("UPDATE messages SET media_meta=? WHERE id=?",
+                        (json.dumps(meta, ensure_ascii=False), row["id"]))
+            con.commit()
+        finally:
+            con.close()
+    except Exception:
+        pass
+
+
 def _card_of(xml: str, mtype: str, summary: str = "") -> tuple[str, str, str, dict]:
     """解析出 (card_kind, title, url, meta)。card_kind 直接当 msg_type 用。"""
     blob = xml or summary or ""
@@ -856,7 +919,8 @@ def record_from_message(msg, chat_name: str, *, is_group: bool | None = None) ->
                 m0 = re.match(r"^\[引用.*?消息\]:\s*", content or "", re.S)
                 if m0:
                     content = content[m0.end():].strip()
-            q = str(getattr(msg, "quote_content", "") or "")
+            q = str(getattr(msg, "quote_content_raw", "")
+                    or getattr(msg, "quote_content", "") or "")
             if q and not meta.get("quote_text") and not meta.get("quote_md5") \
                     and "<" not in q[:100]:
                 meta["quote_text"] = q[:2000]
@@ -1351,13 +1415,18 @@ def reply_without_at(chat_name: str) -> bool:
         return False
 
 
-def should_drop(chat_name: str) -> bool:
-    """该联系人设成「不回复」：只记录消息，既不发也不进待办。"""
+def get_auto_reply(chat_name: str) -> int:
+    """contacts.auto_reply 原值（0 不回复 / 1 自动 / 2 确认模式）。查不到或异常按 1 放行。"""
     try:
         contact = store.get_contact(chat_name) or {}
-        return int(contact.get("auto_reply", 1)) == 0
+        return int(contact.get("auto_reply", 1))
     except Exception:
-        return False
+        return 1
+
+
+def should_drop(chat_name: str) -> bool:
+    """该联系人设成「不回复」：只记录消息，既不发也不进待办。"""
+    return get_auto_reply(chat_name) == 0
 
 
 def should_hold(chat_name: str, incoming: str, reply: str) -> tuple[bool, list[str]]:
