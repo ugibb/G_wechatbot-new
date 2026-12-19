@@ -1,0 +1,62 @@
+{
+  "name": "inFlow 中控网关",
+  "version": "0.1.0",
+  "author": "内置（L2 inflow-vox 对接）",
+  "description": "把指定微信会话的文本消息整条交给 inFlow-Vox 的 L2 网关（POST /v1/im/message），由 L3 做意图路由与技能执行，网关回什么就发什么。接管是**整条让路**：网关受理即 suppress，本地人格/大模型链路不再处理这条——要不要回、回什么都由中控判定（中控判无话也不回）。降级只在一种情况发生：**网关投不通**（未启动/超时/503），那时不 suppress，消息原样落回 bot 自己的管线，微信照样能聊；notify_on_error 打开时额外说一句「中控网关没接上」，同一会话 5 分钟最多一次。接管范围以 **L2 的路由表为唯一事实源**——本插件每 pull_interval_s 拉一次 GET /v1/im/route 镜像，拉不到就沿用上一份（绝不清空，否则网关重启一次微信侧集体失联）。微信昵称会变会重名，所以同时把 chat_wxid/sender_wxid 一路带到 L3 作成员锚点。指令：「/网关」看连通性与累计计数；「/网关 开」「/网关 关」总开关；「/网关 按表」「/网关 全接」切接管范围；「/网关 加进来」「/网关 移出去」把当前会话登记/摘出 L2 路由表。一期只接纯文本：语音、图片、表情一律走 bot 原有链路。两条已知代价：①投递是同步的，一条消息最长占住监听线程 timeout_s 秒——正确性优先，异步就没法在投不出去之后再把消息交回原流程；②L3 回 status=deferred 的长任务本期不回推（L2 回调通道未接），表现为收到但不出声。",
+  "entry": "main.py",
+  "hooks": [
+    "on_startup",
+    "on_incoming"
+  ],
+  "timeouts": {
+    "on_startup": 20,
+    "on_incoming": 25,
+    "command": 30
+  },
+  "permissions": [
+    "发消息",
+    "联网"
+  ],
+  "settings_ui": {
+    "enabled": {
+      "label": "接管总开关",
+      "hint": "关掉＝全部交回 bot 自己回复，本插件只留指令",
+      "order": 0
+    },
+    "base_url": {
+      "label": "网关地址",
+      "hint": "L2 inflow-vox 的根地址，如 http://192.168.3.50:8000（该端口不做公网映射）",
+      "order": 1
+    },
+    "token": {
+      "label": "网关 Token",
+      "hint": "请求头 X-Vox-Token，须与网关侧 VOX_VOX_TOKEN 逐字相等；网关留空则这里也留空",
+      "advanced": true,
+      "order": 2
+    },
+    "mode": {
+      "label": "接管范围",
+      "hint": "mirror＝只接 L2 路由表里 active 的会话（默认）；all＝所有进来的文本消息都交网关。填 mirror 或 all",
+      "advanced": true,
+      "order": 3
+    },
+    "pull_interval_s": {
+      "label": "路由表拉取间隔（秒）",
+      "hint": "网关侧改完路由表，最迟这么久生效",
+      "advanced": true,
+      "order": 4
+    },
+    "timeout_s": {
+      "label": "单次请求超时（秒）",
+      "hint": "含网关等 L3 的时间；超了不重试，且这条交回 bot 原人设回复。要小于本插件 on_incoming 的 25s 钩子超时",
+      "advanced": true,
+      "order": 5
+    },
+    "notify_on_error": {
+      "label": "网关不通时告知",
+      "hint": "回一句「中控没接上」，避免整条消息石沉大海；关掉则只写日志",
+      "advanced": true,
+      "order": 6
+    }
+  }
+}
