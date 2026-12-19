@@ -46,6 +46,9 @@ MOONSHOT_MODEL = 'deepseek-flash'
 MOONSHOT_TEMPERATURE = 0.5
 ENABLE_IMAGE_RECOGNITION = True
 ENABLE_EMOJI_RECOGNITION = True
+# 引用媒体解析：被引用的图片/语音优先复用已有识别结果，无缓存时补识别归档本体
+# （旧图会送上方视觉 API，语音走本地 whisper-stt）；视频暂只占位。动态读取，改后即生效
+ENABLE_QUOTE_MEDIA_RESOLUTION = False
 
 # 消息队列等待时间
 QUEUE_WAITING_TIME = 7

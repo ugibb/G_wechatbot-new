@@ -28,6 +28,7 @@ wxbot —— 兼容层
 """
 
 import glob
+import html
 import logging
 import os
 import re
@@ -720,6 +721,7 @@ class WxMessage:
         self.content = self._clean_content(content, prefix, type_cn)
 
         self.quote_content = None
+        self.quote_content_raw = None
         self._link_url = None
         self._merge = None
         self._file_path = None
@@ -815,7 +817,23 @@ class WxMessage:
 
             if "<refermsg" in blob:
                 self.type = "quote"
-                self.quote_content = (
+                # 只认 refermsg 内部的原文/卡题。外层 <content>/<title> 和
+                # self.content 都是用户这次的新话，拿它们兜底会把新话冒充成
+                # "被引用原文"重复拼一遍；媒体类引用给占位，解析交给 quote_resolver。
+                inner = ""
+                rm = re.search(r"<refermsg>(.*?)</refermsg>", blob, re.S)
+                if rm:
+                    cm = re.search(r"<content>(.*?)</content>", rm.group(1), re.S)
+                    raw_inner = html.unescape(cm.group(1)).strip() if cm else ""
+                    if raw_inner and not (raw_inner.startswith("<?xml")
+                                          or "<msg" in raw_inner[:200]):
+                        inner = _strip_tags(raw_inner)
+                    if not inner:
+                        inner = _tag_val(rm.group(1), "title")
+                self.quote_content = inner or "[引用消息]"
+                # 留档展示专用旧推导（外层 content/title/新话兜底），与回复链
+                # 分离，保证消息中心前端展示零变化
+                self.quote_content_raw = (
                     _tag_val(blob, "content") or title or self.content or "[引用消息]"
                 )
                 return

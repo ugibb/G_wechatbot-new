@@ -1,3 +1,333 @@
+# 未发布 (2026年12月15日)
+
+## 去二进制：移除 Run.exe，改为纯源码部署
+
+`06-src/Run.exe` 是上游带来的 10 KB .NET 启动器，做三件事：查 Python/pip、
+`pip install` 依赖、拉起 Web 配置页。它有两个问题：一是 **`pip install` 打在系统
+Python 上**，与仓库的 `.venv` 并列出两套依赖；二是 `06-src/__init__.py` 里那句
+`subprocess.call(Run.exe)` 让「import 本目录」带有装依赖、起服务的副作用。
+bot 侧本来就不经过它——`config_editor.py` 的 `/start_bot` 一直优先用
+`[sys.executable, bot.py]`，`bot.exe` 只是不存在的 fallback。
+
+排查过程中一度以为「venv 与系统 Python 各起了一套 webui + bot」，实为测量假象，已用
+`psutil` 逐条核实并否定：`.venv\Scripts\python.exe` 是重定向壳，每次启动都会留下
+「壳进程（路径在 `.venv`）+ 实际解释器进程（镜像路径是基 Python）」一对，两者 argv 相同、
+父子相连，而 worker 的 `memory_maps` 全部指向 `.venv\Lib\site-packages`。
+判据：看 `psutil.Process().exe()` 或已加载模块路径，不能看进程数量与命令行里的解释器路径。
+结论是**本机始终只有一套 webui + 一套 bot 在跑**，不存在双实例重复回复。
+
+- 删除 `06-src/Run.exe`、`06-src/__init__.py`（后者整份内容就是这个启动壳）。
+- 新增 `setup_env.bat`：仓库根建 `.venv` + 按 `requirements.txt` 装依赖，四步自检
+  （宿主 Python 是否 64 位 3.9+ / venv / pip / import），可重复执行、不碰系统 Python。
+  脚本内容保持纯 ASCII——cmd.exe 会错解 .bat 里的非 ASCII 字节。
+- `start_webui.bat`、`一键启动.bat`、`restart_webui.ps1` 的硬编码 `E:\01-CC\...`
+  改为按脚本自身所在目录推导（`%~dp0` / `$PSScriptRoot`），整目录可搬迁。
+- `MANIFEST.in`：不再打包 exe 与启动壳，改为收录这四个启动/维护脚本，
+  sdist 的「一键」职责由 Run.exe 移交 `setup_env.bat`。
+- `readme.md`：快速上手改写为 setup_env → 一键启动 → Start Bot 的源码流程，
+  并说明 `pip install wechatbot-new` 后 `wechatbot` / `wechatbot-webui` 两个入口等效。
+- 免安装离线包不受影响：它走自己的 `start.bat` + 嵌入式 Python，从来不依赖 Run.exe。
+
+## 打包收口：出厂包不再夹带打包机的运行态
+
+顺手审计了构建产物（临时 setuptools 环境实测 `build_sdist` / `build_wheel`），
+发现与 Run.exe 无关的老问题：从脏工作副本构建时，包内会带进
+
+- 8 个 `06-src/plugins/whisper-stt/data/voice/*.silk` —— **文件名就是 wxid / 群号**，
+  等于把收到的语音消息发给下游用户；
+- 12 个 `plugins/*/data/*.json`、5 个 `plugins/*/logs/plugin.log`、3 个 `state.json`；
+- 12 个 `__pycache__/*.pyc` 二进制。
+
+根因是 `[tool.setuptools.packages.find]` 的 `namespaces` 默认为 `true`：`plugins.news.data`、
+`plugins/__pycache__` 这类目录会被发现成「包」，再叠加 `package-data "*" = ["*", "*/*", "*/*/*", "*/*/*/*"]`
+的四层通配，整棵运行态子树就被兜进了 wheel。只加 `exclude-package-data` 挡不住（深度基准对不上），
+必须在**发现阶段**排除。
+
+- `pyproject.toml`：`packages.find.exclude = ["*.data", "*.data.*", "*.logs", "*.logs.*", "*.__pycache__", "*.dist-info"]`；
+  `package-data` 通配由四层收到两层；新增 `exclude-package-data` 兜住扩展名。
+- `MANIFEST.in`：`global-exclude` + `prune` 同套规则，管住 sdist。
+- 实测（对比改动前后完整清单）：**wheel 99 → 68 项，运行态泄漏 31 → 0；sdist 161 → 109，
+  泄漏 46 → 2**（剩下两项是 sdist 正常的 `wechatbot_new.egg-info` 元数据）。
+  合法内容零误删：emoji 23、prompts 4、templates 3、static 6、五个插件的 `main.py` /
+  `plugin.json` / `requirements.txt` 全在。
+- 注意：从干净 checkout 构建本来就没这些文件（`data/`、`05-log/` 均已 gitignore），
+  这次收口保护的是**直接从工作副本打包**这条路径。
+
+遗留：系统 Python（`%LOCALAPPDATA%\Programs\Python\Python312`）里那份由旧 Run.exe
+装进去的 `wechatauto-replica` 等包仍在。它不参与本项目运行（`.venv` 自成一套），
+卸载会波及同解释器上的其它项目，故只做记录、不擅自清除。
+
+## 清理：删掉一条永远加不上的监听项
+
+`LISTEN_LIST` 末项 `['47808632588@chatroom', '抽象的女的']` 填的是 chatroom id 而不是
+微信显示名。监听按会话名匹配 UIA 列表，拿 id 当名字永远找不到，于是从 12-13 起每 60 秒
+刷一条 `新增监听会话 … 失败：微信里找不到同名会话`，`assistant.db` 里该联系人 `chat_name`
+也是裸 id、`remark` 空、`messages` 零条留档——一条从未生效过的死配置。
+
+- 走 `POST /assistant/api/contacts/delete` 删除（该接口同时清 `contacts` 行与
+  `LISTEN_LIST`），不手改 `config.py`：WebUI 保存会整份重写 `config.py`，手改的值会被冲掉。
+- 只删这一条不能立刻止吵：`bot.py` 的 `user_names` 是启动快照，`keep_alive()` 只做加法，
+  故按 API 重启了一次 bot。重启后观察 160 秒，该 id 出现 0 次。
+
+## 修：页面启停机器人被守护线程当成意外退出
+
+现象：从助手页点重启，`webui.log` 出现 `检测到 bot 进程意外退出 (code=15)，自动拉起 (1/3)…`
+连拉三次，每次都在 20 秒后因抢不到 `.bot_instance.lock` 退出（`同一目录下已有一个机器人进程
+在运行`），第三次触发 `放弃自动拉起`——把 15 分钟的限流额度白白耗尽，而真正在跑的实例反而失去
+了守护。两层原因：
+
+- **句柄按 PID 相等才清空**。`bot_process` 是 `.venv\Scripts\python.exe` 的重定向壳 PID，
+  心跳上报的 `current_bot_pid` 才是真实解释器 PID，两者不相等；`stop_bot_process()` 原来只在
+  `pid_to_kill == bot_process.pid` 时清空句柄，于是句柄留着指向一个已死的进程，守护线程把
+  这次手动停止读成了意外退出。现改为：确认停止成功后按「句柄进程是否已死」收尾，并在收尾前
+  检查其名下是否还有存活子进程，避免误杀刚启动的新实例。
+- **更深一层：存在两份 config_editor 模块**。`start_webui.bat` 直接跑
+  `python config_editor.py`，运行中的 Flask 应用及其 `bot_process` / 守护线程都挂在
+  `__main__` 上；`assistant_routes._ce()` 却 `import config_editor` 另加载一份副本，两份
+  各有独立全局。结果是页面起的机器人守护线程根本不认识（真崩了不拉起），页面停止也清不掉
+  守护线程的句柄。现 `_ce()` 优先返回带 `bot_process` 属性的 `__main__`，取不到才 import 模块
+  ——这样 `pip install` 后用 `wechatbot-webui` 入口（应用即以 `config_editor` 模块运行）同样正确。
+- 另加 `MANUAL_STOP_GRACE = 45` 秒窗口兜住 terminate 与句柄清空之间的毫秒级间隙，
+  防止守护线程那一拍插进来。
+
+`07-test/_verify_supervisor.py` 为这条链路的可复跑验证：页面启动 → 硬杀解释器 → 页面重启 →
+页面停止 → 恢复，11 项断言（含「手动停止不得拉起」的反向用例）全部通过。
+
+## 仅文档：记忆体系选型定稿 v3，并做实现前一致性检查
+
+记忆重构的方案讨论收口，**未动任何代码**。登记 issue
+`02-doc/00-issue/20261215-001-记忆体系现状与重构.md`，两版设计并列保留：
+v2 在线分层（`20261215-001`）、v3 两态 + 离线批处理（`20261215-002`）。
+
+用户拍板 7 条（v3 §12）：话题边界淘汰、空转守卫、画像搭车压缩、
+提炼触发选**候选批量 + 静默兜底**（废弃 `MAX_MESSAGE_LOG_ENTRIES=30` 纯条数阈值）、
+接受普通事实 ≤24h 新鲜度（承诺/纠正/显式三类即时）、批处理放凌晨 03:00
+（DeepSeek 空闲时段半价）+ 当日最多 3 次追加重试 + 失败顺延次日、**起点选 v3**（v2 留作升级路径）。
+
+随后按"接下来要照这份文档实现"的要求做了一致性检查，只读探测 `assistant.db` 与逐行核对源码，
+修掉 17 处会导致实现分歧的问题（v3 §15 有逐条记录）。其中四处是硬伤：
+
+- **FTS5 中文零命中**：默认 `unicode61` 分词器下 `周三/打折/那家店` 命中全为 0，
+  `trigram` 只支持 ≥3 字。改为 **bigram 预切分 + 独立 grams 表**，实测 8 个查询全部正确命中、
+  `哈哈哈`→0、单次 0.02–0.13 ms。照抄原 DDL 会让整套召回静默失效。
+- **成本口径自相矛盾**：原文"按 chat 分组各一次调用"与"每天 1 次 ≈2.4k"冲突
+  （实测每天活跃 chat 1–3 个）。定为每日一个任务 = 一次调用、多 chat 分段合并、
+  超 2000 tokens 按 chat 边界分批，输出必带 `chat_key` 且写库前校验。
+- **`messages` 没有会话 wxid**：而 `chat_name='群A'` 同时有 group 99 行 / private 10 行，
+  后者源自 `assistant_store.py:1227` seed INSERT 硬编码 `"private"`。
+  补 `chat_wxid` 列 + 三级推导规则 + 历史回填；`sender_wxid` 缺失 110/259 也定了降级口径。
+- **`contacts.profile` 不是画像层**：实测它是 WebUI 专用 JSON（`intent/notes/role`），
+  bot 回复路径从不读；bot 侧的"档案"是 `get_history_profile()` 读风格 md。
+  权威画像改为 `memories(kind='profile')`，并明确**风格档案本次不删不改**。
+
+另补全了此前缺失的实现依据：`memory_trace` DDL、`created_ts/updated_ts/status/vec` 列、
+写前去重的可执行判据（bigram Jaccard ≥ 0.62 且同 scope）、`sessions` 重放规则与"轮"的定义、
+候选筛选口径（只 in、排除撤回、`text/quote/voice`，**图片/表情的模型描述不入**——
+in 的 image 6 条竟有 2237 字，纳入会翻倍且自我污染）。
+估算改用实测口径：合格原料 **76 行 / ≈2350 字**，首次回填 2 次 ≈3.2k tokens。
+代码坐标全部核实纠正（`recurring_reminder_checker` 函数在 4534、线程 5153；
+`scheduled_restart_checker` 的启动行 5137 是 `if False and …` **已硬禁用**；
+WAL 在 178-179；`render_memories_block` 定义在 `vl_memory_bridge.py:141`）。
+
+## 记忆体系 v3 M0：双写上线（零模型调用，线上行为不变）
+
+按 v3 设计文 §10 的 M0 落地。**旧回复路径一行未改**，新数据同时写进新结构，
+关掉开关即完全回到旧行为。
+
+- `assistant_store.py`：`SCHEMA` 追加 `sessions` / `memories` / `memories_fts` /
+  `memory_trace` 四表与索引（含 `idx_messages_chat_wxid`，会话窗口不再全表扫描）；
+  `messages` 四列（`screened_at` / `extracted_at` / `chat_wxid` / `meta`）
+  **同时**写进建表语句与 `_MIGRATION_COLUMNS`——索引在 `executescript` 阶段就要用到
+  新列，只挂迁移表会让新库报 `no such column`。
+  `record_message` 增 `chat_wxid` 参数，commit 后经 `_notify_memory()` 挂钩子；
+  钩子吞异常并只警告一次，记忆侧崩溃不影响留档。
+  `enrich_message` 改为先取 id、按 id UPDATE、再重筛——语音转写补写后
+  筛选口径会变（占位串 → 真转写），必须重打水位。
+- 新增 `memory_service.py`：`observe`（规则筛选 + 会话态）与 `recall`
+  （bigram FTS + 四道过滤 + 排序 + 预算截断 + 命中写回）。
+  **零模型调用**；`batch` / `correct` 属 M1，本步不留空壳。
+  中文检索必须存字符 bigram 预切分文本：实测默认 `unicode61` 分词器对中文零命中。
+  `pinned=1` 可越过置信度/版本/过期三道，但**绝不越过 scope 白名单**。
+- `assistant_bridge.py`：主记录点与 `enrich_incoming` 兜底插入点传 `chat_wxid`
+  （取 `msg._chat._wxid`，同值原已在视频截获处取用）。
+- 新增 `07-test/_verify_memory_m0.py`：**70 项断言全通过**，全程临时库；
+  线上库只用 sqlite backup API 取只读快照做迁移演练。
+  实测中修掉五个真 bug：① 撤回/补写降级后 `screened_at` 不回收，
+  会把撤回内容当次日提炼原料；② 单字查询走不到 LIKE 降级
+  （`grams()` 对单字返回原字而非空，`if g:` 判断失效）；
+  ③ 识图/表情描述有 3 行以 `msg_type='text'` 落库，绕过类型白名单，
+  增前缀判据 `发送了图片：`/`发送了表情包：` 一律排除；
+  ④ 会话窗口按 `chat_wxid` 查询原是全表扫描，补 `idx_messages_chat_wxid`；
+  ⑤ **话题锚点被 bot 自己的拆句回复改写**（只有线上流量才暴露）：
+  `_update_session` 原先对 in/out 一律判话题，同一轮内 `topic_key` 跳变、
+  `topic_text` 变成 bot 的话；改为只在 `direction='in'` 时判定，
+  符合 §4「以 in 为锚，out 跟随」，补 D3b/D3c 两项断言。
+- 新增 `07-test/_watch_memory_live.py`：只读观察窗（到期打印 `EXPIRED` 可续跑，
+  取证追加到 `05-log/logs/memory_m0_watch.log`）。`_notify_memory` 是懒导入——
+  **没有真实消息就不会 import `memory_service`，"进程活着"不等于双写已验证**。
+- 线上真实流量实测两轮（in + out 共 11 行）：19:29 的「新闻」2 字无槽位 → `screened_at=0`；
+  20:30 的「我明天去深圳」→ `screened_at>0`（正例通路证实）；全部 out 行水位为 0；
+  11 行 `chat_wxid` 均已填，`chat_key='private:wxid_…'` 走二级推导无降级，
+  `sessions` 单行滚动更新，`memory_trace` 无 `key_fallback`，历史 259 行未动。
+  同时登记两条既有问题（M1 处理）：out 方向拆句与合并全文重复留档；
+  窗口在 `chat_wxid` 回填前只覆盖新行，回填后须复测跨度。
+- 筛选松紧实测（线上 259 行）：类型合格 78 行 / 2279 字 → 内容判据后
+  **29 行 / 511 字**，故设计文 §6 的"首次回填 2 次 ≈3.2k tokens"是上界，
+  M1 须以实测值回填。
+- 线上迁移前备份 `assistant.db.bak-20261215-170723`；迁移前后
+  `messages 259 / contacts 6 / replies 60 / settings 12` 完全一致，`integrity_check = ok`。
+- 文档同步：v3 文补 §16 验收记录，一致性检查增第 18/19 条
+  （`messages` 缺 `meta` 列却要求按 `meta.legacy_seed` 排除；M0 门面函数范围含糊）。
+
+运维登记：直接 kill bot 会被旧 WebUI 守护线程在 20 秒内自动拉起，孤儿 bot 占住
+单实例锁，新 WebUI 再 start 就撞锁退出并被连拉 3 次。收口顺序应为
+`POST /stop_bot`（打 `manual_stop_ts` 抑制守护）→ 重启 WebUI → `POST /start_bot`。
+另：`restart_webui.ps1` 可能返回 -1 却实际成功，判据看产物（进程链 / 计数文件）不看退出码。
+
+## 记忆体系 v3 M2：切读上线（回复行为改变）+ 即时例外通道 + 纯规则维护
+
+按 v3 设计文 §10 的 M2 落地，验收记录见该文 **§18**。用户三选拍板：全量切读、
+旧通路一并停用、即时通道后台异步。**这是本次重构第一次改变线上回复行为。**
+
+- `config.py` 新增 `MEMORY_V3_READ = True` 总闸（30 秒缓存）。置 `False` 一键回退到
+  M1 之前的旧记忆路径——旧文件与旧代码分支全部原样保留，未删任何东西。
+- 回复路径（`bot.py`）：记忆块改走 `memory_service.memory_block()`（画像 + 按需召回），
+  历史改走 `window_history()`（8 轮原文窗口，in 行带 `[MM-DD HH:MM]`，排除微信回显拆句，
+  保证 user/assistant 交替）。**`bot.py` 的 `user_id` 是聊天名不是 wxid**，
+  故先查 `contacts` 定位类型再解析 wxid，改昵称不断档。
+- 旧通路统一收口到 `bot.py:_v3_read_on()`：`chat_contexts.json` 读写、
+  `core_memory` JSON 合并（那 10 条已迁进 `memories`）、`memory_temp` 的**三个**写入口
+  （用户消息 / AI 回复 / 提醒原始消息）、旧 `memory_manager` 抽取线程启动，全部在切读后停用。
+- 即时例外通道：`/记一下`、纠正、带时间的承诺三类消息当场提炼，
+  `max_tokens=240 / timeout=60`，**后台守护线程**执行不阻塞回复；`INSTANT_MAX_AGE=600`
+  保证历史重放不触发模型；失败记 `instant_failed` 且不回填水位，次日批处理兜底。
+  纠正走 INSERT + `supersedes`，旧条降到 `confidence=0.2` 退出注入但保留可追
+  （**不能用 Jaccard 合并**：「喜欢」/「不喜欢」字面重合度极高会被误合）。
+- 纯规则维护 `maintain()`：承诺到期归档 + 90 天零命中折叠，两条 UPDATE、**0 模型调用**，
+  每日跨日先跑一次（不受空转守卫拦截）；core 与 pinned 永不折叠，只改 status 不删行。
+- `due` 字段进提炼 schema（仅 promise），解析 `YYYY-MM-DD` → 当日 23:59:59 写 `expires_ts`。
+- 新增 `07-test/_verify_memory_m2.py`：**74 项断言全通过**（A 切读 23 / B 即时 32 /
+  C 维护 10 / D 旧通路闸门 8），全程临时库 + 假模型。M0 70 项、M1 64 项同步复跑全通过。
+  M0/M1 套件需 `memory_v3_instant=False`，否则留档钩子会在测试里真调模型。
+- 新增只读观察窗 `07-test/_watch_memory_m2.py`（`mode=ro`，日志
+  `05-log/logs/memory_m2_watch.log`），打印新增 messages / trace / memories 与旧文件
+  `size@mtime` 基线对照，到期自动续。
+
+线上实测（用户实发四条）：`/记一下` 即时落库 322 tokens；纠正当场生效且机器人口头改口；
+普通消息只入候选不即时花钱；跨轮追问答出「12月16号去深圳」。四次回复召回注入
+221–241 tokens 均 ≤ 400 预算；`chat_contexts.json` 全程未变。
+
+实测又修掉 4 个缺陷：① 一条 ~600 字早报超预算导致**整个窗口被丢弃**（先改截断，
+再加 `WINDOW_ROW_SHARE=0.4` 单条占比上限，窗口从 0 条恢复到 9 条/328 字）；
+② 画像被注入两遍（`recall()` 未排除 `kind='profile'`）；③ 即时通道**每条消息触发两次**
+（留档钩子被 `record_message` 与 `enrich_message` 各调一次，两线程都读到 `extracted_at=0`），
+已加进程内在途集合去重；④ `memory_temp` 只堵了一个写入口，另两个仍在写。
+
+修复后线上复验：重启后新流量（in + AI 回复）到达而两个旧文件 `size@mtime` 未变 → 停写成立；
+复发 `/记一下` 只产一条 instant 度量（292 tokens，修复前两条各 322）→ 单触发成立。
+新增 `06-src/tools/migrations/20261215_m2_dedup_instant.py`（默认 dry，`--apply` 才写）
+清掉双触发遗留的重复条：`mem 37 → folded` + `meta.dup_of=36`，备份 +
+`05-log/logs/m2_dedup_20261215-221151.json` 可逐行回滚。
+
+**取代链修复（方案 A，用户拍板）**：`recall` 排除被 `supersedes` 的 id，而 `explicit`
+走 Jaccard UPDATE 老条，导致「喜欢 → 纠正成不喜欢 → 再确认喜欢」时第三次表态记进库
+却永远注入不进去（线上症状：机器人回「所以到底喜不喜欢 / 我脑子要打结了」）。
+新增 `_chain_head()` 顺 `supersedes` 找链上活跃条（seen 集合 + 20 步环保护）：
+`_upsert_fact` 命中死条时改 INSERT 新条取代活跃头、把活跃头降权、`source_ids` 并入历史来源；
+`_supersede_fact` 的 `old_id` 同样取链头。两条路径共用新的 `_insert_fact()` 落库。
+M2 加 B17a–B17f 六项，**74 项全通过**，22:20:45 重启生效。
+22:23 线上复验：再确认一次 → `mem 38` INSERT `supersedes=36`（活跃头非死条）、
+`source_ids=[343,368,375]` 可追三次表态、36 降到 0.2、召回注入 38，
+机器人回「好嘞记下了 / 美式咖啡」不再自相矛盾；即时调用 280 tokens 且只一条。
+
+## 记忆体系 v3 M3：旧通路收口 + WebUI 记忆库页改读 assistant.db
+
+按 v3 设计文 §10 的 M3 落地，验收记录见该文 **§19**。用户三选拍板：**先建 v3 页再删旧**、
+**`/总结` 改调 v3 批处理**、**旧文件与 `MEMORY_V3_READ` 回退保留**。
+
+- 新增 9 个 `/assistant/api/memory3/*` 接口（overview / facts / sources / trace / batch /
+  maintain / settings / facts 改状态），`page-vault` 与 `A.pages.vault` 整段重写：
+  统计卡 + 四条运行开关 + 会话侧栏 + 事实卡片/调用流水双 tab。事实可溯源看原文、置顶、
+  归档、恢复；流水可「看这几条」跳到本次召回的事实。开关与列表行补 `role`/`tabindex`
+  与 Enter/Space 激活（旧页是裸 div，读屏与键盘都到不了）。
+- `read` 开关区分 `read_cfg`（config 原值）与 `read_on`（与「记录聊天」相与的生效值），
+  避免关了记录聊天后开关显示 off 却拨不回来。
+- 删除：`vl_memory/`（3 文件）、`vl_memory_bridge.py`、`vl_memory_routes.py`、
+  `memory_files.py`，以及 `config_editor` 注册块、`config.py` 4 个 `VL_MEMORY_*`、
+  `pyproject` 打包项、`bot.py` 三处桥接调用、8 个 `/assistant/api/memory/{contexts,core}*`
+  接口、`assistant2.js` 的 `memPanel`（231 行）与 `memory-data` 挂载点。
+  4 处死函数与 `settings.seeded_chat_contexts` 一并清（回滚 JSON 在 `05-log/logs/`）。
+- **搬迁不是删除**：`memory_files` 里的 `recall_dir/recall_events` 其实服务防撤回页，
+  拆成 `recall_files.py`；`data/memory_bridge/`（210 节点，M1 已全量导出）移到
+  `data/exports/memory_bridge-archive-20261215/`。
+- `/总结`、`/ms` 改调 `batch(force=True)` 并回报原料/新增/更新/取代/token；
+  `force` 让手动结账不受「定时结账」开关限制（开关只管每日定时器），
+  无候选与「记录聊天」关闭分别给不同话术，不再误报「没有新消息」。
+- 新增 `07-test/_verify_memory_m3.py`：**42 项全通过**（A 已删 10 / B 回退资产 8 /
+  C 接口页面 19 / D 线上数据 5），只读源码与线上库。M0 70 / M1 64 / M2 74 回归全绿。
+- 浏览器逐项实测：会话与类型/状态筛选、溯源弹窗、流水跳转、置顶/归档/恢复（刷新后保持）、
+  四个开关落库与落 config、「立即结账」2 条原料 → 新增 2 条 883 tokens、
+  「整理记忆」零成本、记忆页与防撤回页无回归、控制台零 error。
+
+**主动不做**（回退口径优先）：`MAX_MESSAGE_LOG_ENTRIES` 等旧阈值常量保留——回退分支还在用；
+`forum/`、`recurring_reminders.json` 暂不搬出 `data/`——要改论坛与提醒的路径，超出记忆收口范围。
+
+## 记忆体系 v3 M1：回填与提炼上线（首次真实模型调用）
+
+按 v3 设计文 §10 的 M1 落地。**回复路径仍未改**（切读是 M2），本步把数据层补齐并跑通提炼。
+
+- 新增 `06-src/tools/migrations/20261215_m1_memory_backfill.py`：默认 dry-run，`--apply` 才写。
+  写前 sqlite backup 存 `assistant.db.bak-20261215-204358`，原值存
+  `05-log/logs/m1_migration_<stamp>.json` 可逐行回滚。五步：
+  ① 群A 10 行 `private` 误标改回 group 并打 `meta.legacy_seed=1`（永不入候选）；
+  ② 按 id 升序重放 `observe()` 回填 `chat_wxid` **270/270**、sessions 与筛选水位；
+  ③ 标记微信回显拆句；④ `core_memory` 10 条迁为 `kind='core'`（`meta.legacy=1` + 来源文件，
+  `source_ids` 按连续摘要时间区间对齐真实 `messages.id`）；⑤ `memory_bridge` 210 节点导出
+  `data/exports/`。回显判定**只按内容不认昵称**（改昵称也认得出）：单句行在 180s 内
+  能找到一条多行 out 且该句正好是其中一行 → 标 `echo_split=1` + `echo_of`，共 88 行。
+- `memory_service.py` 补批处理：`batch()` / `extract_batch()` / `_llm_call()` /
+  `_parse_payload()` / `_upsert_fact()` / `_write_profile()` / `memory_batch_loop()`。
+  凌晨 03:00 一次调用（DeepSeek 空闲时段半价），只写库不发消息；无候选 0 调用并记 `skip`；
+  超 `BATCH_MAX_INPUT=2000` 按 chat 边界切；失败不回填水位（积压不丢），当日最多 3 次追加
+  重试、用尽记 `batch_deferred` 顺延次日。`bot.py` 在 `ENABLE_MEMORY` 分支后起 `MemoryBatch` 线程。
+- 新增 `06-src/tools/memory_batch_run.py`：手动补跑入口，`--dry` 打印分次与逐会话输入预览、
+  `--backfill` 不带上下文、`--reset` 只清非 legacy 产物与水位（core 迁移条保留）。
+- 新增 `07-test/_verify_memory_m1.py`：**64 项断言全通过**。A 组 24 项只读线上库；
+  B 组 8 项在 sqlite backup 快照上验召回；C 组 27 项在临时库用假模型验批处理全流程；
+  D 组 5 项验输出解析健壮性。**线上库不写一个字节**的写测试全在快照/临时库上做。
+- 实测中修掉四个真 bug：
+  ① **跨会话张冠李戴**（最严重）：多会话候选拉平成一个输入，模型把群A的
+  「抢票 / 开庭 / 12306」写进了 群B 的 scope。改为按 chat 分块输入（`_segments` 保留
+  per-chat blocks，群聊行带说话人昵称）+ 两道闸：`chat_key` 白名单、
+  `source_ids ⊆ 该会话自己的消息 id`，越界丢弃并记 `scope_mismatch` / `source_mismatch`。
+  ② **中文召回的第二处零命中**：`grams()` 是写入侧切分，拿它切查询串会产生跨词 bigram
+  （「护照 权益」→「照权」），FTS5 默认 AND 下整条必然零命中。查询侧改 `_match_expr()`
+  以 **OR** 连接，加引号转义与 64 词上限。
+  ③ **模型不知道今天是哪天**：首次回填把「下周三」算成 **2025** 年，29 行只产 1 条事实。
+  提示词补 `今天是 YYYY-MM-DD（周X）` 与「逐条过候选、摘要不能替代 facts」。
+  ④ **WAL 单写者**：`batch()` 持未提交写事务时调自开连接的 `trace()` → `database is locked`。
+  `trace()` 加 `con=`，`observe` 的 `key_fallback` 同改。
+  另修 `Extra data: line 2 column 1`——模型返回多段 JSON，`_parse_payload` 用 `raw_decode`
+  循环合并 facts/chats，兼容围栏与尾部解释文字；解析失败留原文到 `memory_batch_raw.log`
+  再抛错走重试，不静默吞。
+- **首次回填实测成本：1 次调用 1359 in + 623 out = 1982 tokens**（设计文原估 2 次 ≈3.2k 是上界，
+  §6 已按实测改写）。调试共 4 次调用 ≈7.0k，其中 1 次解析失败。
+  第 4 次结果正确：7 条事实 + 3 份画像 + 3 条摘要，`dropped=0`，日期全为 2026，
+  归属正确（开源/火火兔→群B、抢票/开庭→群A、深圳行程→私聊会话）。
+- **M0 遗留问题复测关闭**：回填后窗口真正跨到历史——群B 8 轮/9 条、群A 8/19、
+  私聊联系人 8/27、filehelper 0/1；排除回显后行数近乎减半（53→19、51→27）。
+  `sessions` 4 条全为 wxid 键，`key_fallback` 度量 0。
+- 两处参数改动（用户拍板）：`RECALL_BUDGET` 150→**400**（197 字的长 core 摘要原先永远注不进去，
+  代价是注入上限提高）；`config.py` `VL_MEMORY_ENABLED` True→**False**（bridge 停写）。
+- 服务按收口顺序重启，`bot.log` 21:14:33「记忆批处理线程已启动（每日 3 点）」，
+  单进程链核对通过。M0 70 项复跑仍全绿。
+- 文档同步：v3 文补 **§17 M1 验收记录**（代码与产物坐标、前后数据对照、四次调用成本、
+  四个真 bug、参数改动与代价、顺延到 M2 的事项），§3/§4.1/§6/§9/§10 同步；
+  issue 文补「M1 上线后新发现」。
+- **顺延到 M2**（§17.6）：即时例外通道（`/记一下`、承诺、纠正）、纯规则维护
+  （承诺到期归档、`FACT_FOLD_DAYS=90` 折叠、被取代事实降权）、`memory_trace` 周报。
+  M2 会改变线上回复行为，开工前单独确认。
+
 # v2.2.8.6 (2026年11月1日)
 
 ## 仅文档：离线包换成 2.2.8.5 那份

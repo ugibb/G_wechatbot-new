@@ -236,6 +236,17 @@ def scan(force=False):
     return list(_entries.values())
 
 
+def get_module(pid: str):
+    """取指定插件已加载的模块（宿主复用插件能力用）；未加载/停用返回 None。"""
+    with _lock:
+        e = _entries.get(pid)
+        if e is None or not e.usable():
+            return None
+        if e.module is None and not e.ensure_loaded():
+            return None
+        return e.module
+
+
 def drop_plugin(pid: str):
     """从内存中摘除插件（卸载/目录被删时调用）。"""
     with _lock:
