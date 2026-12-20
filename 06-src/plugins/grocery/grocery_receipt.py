@@ -472,6 +472,166 @@ def render(receipt, out_path, width=1080):
     return out
 
 
+def render_welcome(spec, out_path, width=1080):
+    """欢迎竖幅（好友接入首图）：居中帽徽胶囊 + 大标题 + 编号分区 + 鼠尾草绿对话气泡。
+
+    版式对齐 02-doc/02-design 参考图：暖纸底/撕齿/柔影与小票同源，正文居中排。
+    spec 契约：badge / title / subtitle / sections[{head, quote, desc}] / footer，
+    空字段就是不画那块。任何异常抛 ReceiptError，由调用方降级成纯文本欢迎语。
+    """
+    try:
+        from PIL import Image, ImageDraw
+    except Exception as e:
+        raise ReceiptError("Pillow 不可用: %s" % e)
+
+    rec = spec or {}
+    badge = str(rec.get("badge") or "").strip()
+    title = str(rec.get("title") or "").strip()
+    subtitle = str(rec.get("subtitle") or "").strip()
+    footer = str(rec.get("footer") or "").strip()
+    sections = []
+    for sec in (rec.get("sections") or []):
+        if not isinstance(sec, dict):
+            continue
+        head = str(sec.get("head") or "").strip()
+        quote = str(sec.get("quote") or "").strip()
+        desc = str(sec.get("desc") or "").strip()
+        if head or quote or desc:
+            sections.append({"head": head, "quote": quote, "desc": desc})
+    if not title and not sections:
+        raise ReceiptError("欢迎小票没有任何内容")
+
+    try:
+        out_w = int(width)
+    except Exception:
+        out_w = DESIGN_W
+    out_w = max(DESIGN_W, min(1600, out_w))
+    z = out_w / float(DESIGN_W)
+    s = 2.0 * z
+    page_margin = int(38 * s)
+    teeth = int(19 * s)
+    step = int(26 * s)
+    W = int(DESIGN_W * s)
+    paper_w = W - 2 * page_margin
+    pad = int(46 * s)
+    H_MAX = int(3400 * s)
+    right = paper_w - pad
+    cx = paper_w // 2
+
+    F = _load_fonts(paper_w)
+
+    def draw(k):
+        v = s * k
+        img = Image.new("RGB", (paper_w, H_MAX), _BG)
+        dr = ImageDraw.Draw(img)
+
+        def centered(txt, fnt, y0, fill):
+            w = dr.textlength(txt, font=fnt)
+            dr.text((cx - w / 2, y0), txt, font=fnt, fill=fill)
+            return w
+
+        y = int(58 * s)
+        if badge:
+            f = F["bold"](20 * v)
+            tw = dr.textlength(badge, font=f)
+            bw, bh = tw + 46 * s, 42 * v
+            dr.rounded_rectangle([cx - bw / 2, y, cx + bw / 2, y + bh],
+                                 radius=int(21 * s), outline=_MUTED,
+                                 width=max(1, int(1.6 * s)))
+            dr.text((cx - tw / 2, y + (bh - 20 * v) / 2 - int(2 * s)), badge, font=f, fill=_INK)
+            y += bh + int(36 * s)
+        if title:
+            tf = F["bold"](38 * v)
+            for ln in _wrap(dr, title, tf, paper_w - 2 * pad, max_lines=2):
+                centered(ln, tf, y, _INK)
+                y += 56 * v
+            y += int(8 * s)
+        if subtitle:
+            centered(subtitle, F["regular"](23 * v), y, _MUTED)
+            y += 44 * v
+
+        def rule(gap_a, gap_b):
+            nonlocal y
+            y += gap_a * v
+            _dashed(dr, pad, right, y, int(9 * s), max(1, int(1.6 * s)), _DASH)
+            y += gap_b * v
+
+        rule(30, 34)
+
+        num_f = F["bold"](30 * v)
+        head_f = F["bold"](28 * v)
+        quote_f = F["regular"](24 * v)
+        desc_f = F["regular"](21 * v)
+        for i, sec in enumerate(sections):
+            if sec["head"]:
+                nw = dr.textlength("%02d" % (i + 1), font=num_f)
+                dr.text((pad, y), "%02d" % (i + 1), font=num_f, fill=_ACCENT)
+                dr.text((pad + nw + int(18 * s), y + int(1 * s)), sec["head"], font=head_f, fill=_INK)
+                y += 58 * v
+            if sec["quote"]:
+                qf = "“%s”" % sec["quote"] if not sec["quote"].startswith(("“", "\"")) else sec["quote"]
+                lines = _wrap(dr, qf, quote_f, right - pad - int(84 * s), max_lines=3)
+                bwid = max(dr.textlength(ln, font=quote_f) for ln in lines) + int(52 * s)
+                bhgt = len(lines) * int(40 * v) + int(30 * s)
+                top = y
+                dr.rounded_rectangle([pad, top, pad + bwid, top + bhgt],
+                                     radius=int(18 * s), fill=_ACC_BG)
+                tx = pad + int(30 * s)
+                dr.polygon([(tx, top + bhgt - int(2 * s)),
+                            (tx + int(18 * s), top + bhgt - int(2 * s)),
+                            (tx, top + bhgt + int(14 * s))], fill=_ACC_BG)
+                for j, ln in enumerate(lines):
+                    dr.text((pad + int(26 * s), top + int(15 * s) + j * int(40 * v)),
+                            ln, font=quote_f, fill=_INK)
+                y = top + bhgt + int(26 * s)
+            if sec["desc"]:
+                lines = _wrap(dr, sec["desc"], desc_f, right - pad, max_lines=2)
+                for j, ln in enumerate(lines):
+                    dr.text((pad, y + j * int(34 * v)), ln, font=desc_f, fill=_SOFT)
+                y += len(lines) * int(34 * v)
+            y += int(28 * s)
+
+        rule(10, 34)
+        if footer:
+            f = F["regular"](23 * v)
+            for ln in _wrap(dr, footer, f, paper_w - 2 * pad, max_lines=2):
+                centered(ln, f, y, _INK)
+                y += 40 * v
+        return img, int(y + int(44 * s))
+
+    img, y = draw(1.0)
+    need = int(W * 1.30) - 2 * page_margin      # 参考图约 1.3 的竖幅比例
+    if y < need:
+        k = min(1.6, (need / float(y)) ** 0.5)
+        if k > 1.03:
+            img, y = draw(k)
+    bottom = max(y + teeth, min(need, int(y * 1.15) + teeth))
+    if bottom > H_MAX:
+        raise ReceiptError("欢迎小票内容超出画布")
+    bottom = int(bottom)
+
+    img = img.crop((0, 0, paper_w, bottom))
+    mask = Image.new("L", (paper_w, bottom), 256)
+    _torn_edge(mask, paper_w, bottom, teeth, step)
+
+    page_h = bottom + 2 * page_margin
+    page = Image.new("RGB", (W, page_h), _PAGE)
+    _grain(page, s)
+    _shadow(page, mask, page_margin, page_margin + int(26 * s), 22 * s, 0.11, s)
+    _shadow(page, mask, page_margin, page_margin + int(3 * s), 4 * s, 0.08, s)
+    page.paste(img, (page_margin, page_margin), mask)
+
+    out = str(out_path)
+    try:
+        page = page.resize((out_w, max(int(page_h * out_w / float(W)), 1)), Image.LANCZOS)
+        page.save(out, "PNG", optimize=True)
+    except Exception as e:
+        raise ReceiptError("欢迎小票写入失败: %s" % e)
+    if not os.path.exists(out) or os.path.getsize(out) < 100:
+        raise ReceiptError("欢迎小票渲染为空")
+    return out
+
+
 def plain_text(receipt) -> str:
     """降级用：字段行式文本回执（不用框线，微信比例字体会歪）。"""
     rec = receipt or {}

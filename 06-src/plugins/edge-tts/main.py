@@ -101,6 +101,8 @@ def on_after_send(ctx):
     cfg = _load_settings()
     if not cfg["auto"]:
         return
+    if ctx.get("welcome_quiet"):   # 刚接入的新好友静默期：欢迎小票才发完，别追一条语音
+        return
     if cfg["private_only"] and ctx.get("is_group"):
         return
     if random.uniform(0, 100) >= cfg["probability"]:

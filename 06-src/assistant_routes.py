@@ -218,12 +218,17 @@ def _contact_names() -> list[str]:
 
 
 def _reconcile_listening(chats: list[str] | None = None) -> list[str]:
-    """在名单里就该监听：把缺失的会话补进 LISTEN_LIST，返回本次新增的昵称。"""
-    known = {p[0] for p in _listen_pairs()}
-    missing = [c for c in (chats if chats is not None else _contact_names()) if c not in known]
+    """在名单里就该监听：把缺失的会话补进 LISTEN_LIST，返回本次新增的昵称。
+
+    跳过「影子旧名」：备注加了前缀（如 买菜-张三）后，旧名（张三）在
+    消息史里仍然存在，若不跳过会把改名前的会话一次次塞回名单，监听添加永远失败。
+    """
+    pairs = _listen_pairs()
+    known = {p[0] for p in pairs}
+    missing = [c for c in (chats if chats is not None else _contact_names())
+               if c not in known and not any(k != c and k.endswith(c) for k in known)]
     if not missing:
         return []
-    pairs = _listen_pairs()
     persona = _default_persona(pairs)
     pairs.extend([[c, persona] for c in missing])
     _ce().update_config({"LISTEN_LIST": pairs})

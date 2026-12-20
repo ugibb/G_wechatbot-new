@@ -2845,6 +2845,11 @@ def process_user_messages(user_id):
                         _plg_ctx = _plg.make_ctx(username=username, user_id=user_id,
                                                  content=reply, reply=reply,
                                                  is_group=is_user_group_chat(username))
+                        try:
+                            import assistant_bridge as _ab
+                            _plg_ctx["welcome_quiet"] = _ab.in_welcome_quiet(username or "")
+                        except Exception:
+                            pass
                         _plg_block = bool(_plg.dispatch_before_send(_plg_ctx))
                         if not _plg_block:
                             reply = _plg_ctx.get("reply") or reply
@@ -2961,7 +2966,13 @@ def send_reply(user_id, sender_name, username, original_merged_message, reply, i
 
         # --- 表情包发送逻辑 ---
         emoji_path = None
-        if ENABLE_EMOJI_SENDING and not is_system_message:
+        _welcome_quiet = False
+        try:
+            import assistant_bridge as _ab
+            _welcome_quiet = _ab.in_welcome_quiet(username or "")
+        except Exception:
+            pass
+        if ENABLE_EMOJI_SENDING and not is_system_message and not _welcome_quiet:
             emotion = is_emoji_request(reply)
             if emotion:
                 logger.info(f"触发表情请求（概率{EMOJI_SENDING_PROBABILITY}%） 用户 {user_id}，情绪: {emotion}")

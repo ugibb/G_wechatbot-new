@@ -39,7 +39,9 @@ _ALERT_GAP = 600              # 掉线 10 分钟以上才说，手动重启不�
 
 # 桌面不可用（锁屏 / RDP 会话断开）时的补发退避。告警和漏掉的回复都只靠 outbox
 # 这一张表活着：进程重启、看门狗自杀都不会把它们从内存里带走。
-_SEND_BACKOFF = (30, 60, 120, 300, 600, 900)   # 第 n 次失败后隔这么久再试
+# 第 0 档刻意 ≥60s：假超时的场景里，同一条消息的 self 回显落库可能滞后 1~2 分钟，
+# 给 _cmd_send 的防重闸门留出读到流水的时间窗，别把已投递的消息再发一遍。
+_SEND_BACKOFF = (60, 90, 180, 300, 600, 900)    # 第 n 次失败后隔这么久再试
 _SEND_MAX_AGE = 7200                          # 超过 2 小时的回复已经不合时宜，不再补
 _DEAD_DESKTOP = ("screen grab", "抓不到屏幕", "桌面不可用", "no rendering", "会话不可用")
 # 宿主看门狗在 UI 卡满 180s 时直接自杀重启，会把整个 bot 拖瘫。补发自己先在 45s 撒手，
@@ -107,6 +109,10 @@ def _defer_send(item: dict, result: str) -> bool:
     if age > _SEND_MAX_AGE or tries >= len(_SEND_BACKOFF):
         return False
     delay = _SEND_BACKOFF[tries]
+    if item.get("kind") == "welcome_card":
+        # 图片回显比文本慢得多（实测滞后 3 分钟）：welcome 重投至少隔 180s，
+        # 给首张的 [图片] 回显赶在闸门前落库，别把「没等到确认」变成给用户发两遍。
+        delay = max(180, delay)
     why = str(result or "").strip()[:40] or "桌面不可用"
     if not store.defer_outbox(item["id"], delay=delay,
                               result="%s，%d 秒后重投（第 %d 次）" % (why, delay, tries + 1)):
@@ -1538,6 +1544,17 @@ def _media_loop() -> None:
         time.sleep(2)
 
 
+def _friend_watch_tick() -> None:
+    """买菜好友观察：备注带前缀的新好友自动进监听 + 排欢迎语（开关在 FRIEND_WATCH）。"""
+    if _wx is None:
+        return
+    try:
+        import friend_watch
+        friend_watch.scan_once(_wx, store, _log)
+    except Exception as e:
+        _warn_once("friend_watch", f"好友观察异常: {e}")
+
+
 def _loop() -> None:
     last_beat = time.time()
     tick = 0
@@ -1549,6 +1566,8 @@ def _loop() -> None:
             tick += 1
             if tick % 10 == 1:
                 _refresh_self_info()
+            if tick % 10 == 3:
+                _friend_watch_tick()
             store.record_heartbeat(status="online", pid=os.getpid(),
                                    wechat_version=_wechat_version())
             store.add_online_seconds(delta)
@@ -1652,6 +1671,56 @@ def _retryable_send(result: str) -> bool:
     return _dead_desktop(result) or any(m in low or m in str(result or "") for m in _STUCK_UI)
 
 
+def _send_file(chat_name: str, path) -> tuple[bool, str]:
+    """发一个文件/图片，语义与 _send 对齐（微信没确认就当没送达）。"""
+    if _wx is None:
+        return False, "发送通道未就绪"
+    try:
+        if _ensure_window is not None:
+            _ensure_window(f"助手补发文件给 {chat_name}")
+        if _wx.SendFiles(filepath=str(path), who=chat_name):
+            return True, ""
+        return False, "微信未确认送达"
+    except Exception as e:
+        _log(f"文件发送失败（{chat_name}）: {e}", "warning")
+        return False, str(e)
+
+
+def _send_file_guarded(chat_name: str, path) -> tuple[bool, str]:
+    """文件版 _send_guarded：SendFiles 同样会卡死在 UI 上，45s 撒手交给退避重投。"""
+    box: dict = {}
+
+    def _run():
+        try:
+            box["ok"], box["why"] = _send_file(chat_name, path)
+        except Exception as e:
+            box["ok"], box["why"] = False, str(e)
+
+    t = threading.Thread(target=_run, name="assistant-send-file", daemon=True)
+    t.start()
+    t.join(_SEND_WAIT)
+    if t.is_alive():
+        _log(f"文件发送阻塞超过 {_SEND_WAIT}s，已放弃本次（{chat_name}）", "warning")
+        return False, f"发送超时（{_SEND_WAIT}s）"
+    return bool(box.get("ok")), str(box.get("why") or "")
+
+
+_receipt_mod = None
+
+
+def _receipt_renderer():
+    """按需装载买菜小票渲染器（插件目录不在 sys.path，直接按文件加载）。"""
+    global _receipt_mod
+    if _receipt_mod is None:
+        import importlib.util
+        p = BASE_DIR / "plugins" / "grocery" / "grocery_receipt.py"
+        spec = importlib.util.spec_from_file_location("grocery_receipt_bridge", str(p))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _receipt_mod = mod
+    return _receipt_mod
+
+
 def _process_todos() -> None:
     for todo in store.claim_passed_todos():
         content = (todo.get("final_content") or todo.get("suggest") or "").strip()
@@ -1700,6 +1769,8 @@ def _process_outbox() -> None:
         try:
             if kind == "send":
                 ok, result = _cmd_send(item)
+            elif kind == "welcome_card":
+                ok, result = _cmd_welcome_card(item)
             elif kind == "plugin_cmd":
                 ok, result = _cmd_plugin(item)
             elif kind == "refresh_contacts":
@@ -1716,7 +1787,7 @@ def _process_outbox() -> None:
                 ok, result = False, f"未知指令：{kind}"
         except Exception as e:
             ok, result = False, str(e)
-        if not ok and kind == "send" and _retryable_send(result) and _defer_send(item, str(result)):
+        if not ok and kind in ("send", "welcome_card") and _retryable_send(result) and _defer_send(item, str(result)):
             continue
         store.complete_outbox(item["id"], ok=ok, result=str(result))
 
@@ -1727,6 +1798,15 @@ def _cmd_send(item: dict) -> tuple[bool, str]:
     content = str(payload.get("content") or "").strip()
     if not chat_name or not content:
         return False, "缺少联系人或内容"
+    # 防重闸门：微信慢半拍的「假超时」其实已投递，45s 确认拿不到只是没等到回音。
+    # 重投前对一遍消息流水——真投递过的那条（成功记录或 self 回显）必然已落库，
+    # 窗口放宽到本条排队时刻，别让退避重投变成同一段话连发两遍。
+    try:
+        span = max(900, int(time.time()) - int(item.get("ts") or 0) + 60)
+        if store.has_recent_message(chat_name, content, "out", window=span):
+            return True, "防重闸门：近期已投递，跳过重发"
+    except Exception as e:
+        _log(f"防重检查异常（放行照发）: {e}", "warning")
     sent, why = _send_guarded(chat_name, content)
     if not sent:
         return False, why or "微信发送失败"
@@ -1735,6 +1815,66 @@ def _cmd_send(item: dict) -> tuple[bool, str]:
                                chat_type=payload.get("chat_type") or "private")
     store.record_reply(chat_name, content, source="manual", model="", message_id=mid)
     return True, "已发送"
+
+
+def in_welcome_quiet(chat_name: str, seconds: int = 900) -> bool:
+    """观察器刚接入的新好友静默期（默认 15 分钟）：欢迎小票才落地，
+    首触回复就别再连轰表情/语音——新人刚加上被连发四五条是劝退体验。"""
+    try:
+        c = store.get_contact(chat_name) or {}
+        prof = c.get("profile") or {}
+        ts = float((prof.get("grocery_watch") or {}).get("ts") or 0)
+        return ts > 0 and (time.time() - ts) < seconds
+    except Exception:
+        return False
+
+
+_WELCOME_MARK = "[欢迎小票]"   # out 流水凭证行：闸门靠它认「已发过小票」，消息中心也只见这一行
+
+
+def _cmd_welcome_card(item: dict) -> tuple[bool, str]:
+    """欢迎小票 PNG 直发（friend_watch 接入新好友时用）。
+
+    体验红线（12-20 用户拍板）：欢迎只有这一张 PNG——渲染挂了不回退文字版
+    （宁可失败在队列里可查，不轰文字）；重投前过双判据闸门（凭证行 + [图片]
+    回显），杜绝接二连三；首档退避另加宽到 180s，给慢回显留到闸门前落库。
+    """
+    payload = item.get("payload") or {}
+    chat_name = item.get("chat_name") or payload.get("chat_name") or ""
+    card = payload.get("card") or {}
+    if not chat_name or not card:
+        return False, "缺少联系人或欢迎文案"
+    try:
+        span = max(900, int(time.time()) - int(item.get("ts") or 0) + 60)
+        if store.has_recent_message(chat_name, _WELCOME_MARK, "out", window=span) \
+                or store.has_recent_message(chat_name, "[图片]", "out", window=span):
+            return True, "防重闸门：近期已投递，跳过重发"
+    except Exception as e:
+        _log(f"防重检查异常（放行照发）: {e}", "warning")
+    png = None
+    try:
+        rc = _receipt_renderer()
+        tmp_dir = BASE_DIR / "data" / "tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        png = tmp_dir / ("welcome_%s_%s.png" % (int(time.time() * 1000) % 1000000, item.get("id")))
+        rc.render_welcome(card, str(png), width=1080)
+    except Exception as e:
+        _log(f"欢迎小票渲染失败（{chat_name}）: {e}", "warning")
+        return False, f"欢迎小票渲染失败: {e}"
+    try:
+        sent, why = _send_file_guarded(chat_name, png)
+    finally:
+        try:
+            if png is not None and png.exists():
+                png.unlink()
+        except Exception:
+            pass
+    if not sent:
+        return False, why or "微信文件发送失败"
+    _sent_times.append(time.time())
+    mid = store.record_message(chat_name, "out", _WELCOME_MARK, chat_type="private")
+    store.record_reply(chat_name, _WELCOME_MARK, source="manual", model="", message_id=mid)
+    return True, "已发送欢迎小票"
 
 
 def _cmd_cancel_reminder(item: dict) -> tuple[bool, str]:
