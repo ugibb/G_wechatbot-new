@@ -11,7 +11,7 @@
 {
   "alapi_token": "ALAPI 控制台 token（免费注册 alapi.cn 获取）",
   "num": 10,               # /新闻 默认条数（1~15，早报不受限恒为全量）
-  "cache_ttl": 600,        # /新闻 结果缓存秒数，省调用额度
+  "cache_ttl": 600,        # 抓取失败后的最短重试间隔（秒），防着接口连续失败时刷额度
   "push": {
     "enabled": true,       # 是否开启定时早报
     "time": "07:00",       # 推送时刻
@@ -19,6 +19,11 @@
     "targets": ["用户A"],  # 主动推送白名单：群名/个人名可多个，名单内才推
   }
 }
+
+额度：ALAPI「60秒读懂世界」每天只出一版（响应里的 data.date 就是版期），所以简报内容当天不会变。
+所有入口（/新闻、定时早报、/试推）共用 `data/kv.json` 里的当日缓存，正常一天只调 1 次接口；
+唯一会多调一次的情况是「缓存里还是昨天的版、而现在已经过了 _FRESH_HOUR」——升级重取，仍标上限一次。
+当日实际调用次数记在 kv.json 的 api_calls 里并写进日志，便于核对免费额度。
 """
 import os
 import re
@@ -28,12 +33,30 @@ from datetime import datetime, timedelta
 import requests
 
 _host = None
-_cache = {}  # (date, num) -> (ts, text)
 _skip_logged = ""  # 当日只打一次的提示日志标记
 _GRACE_DEFAULT = 180   # 补推时限默认值（分钟）
-_RETRY_MIN = 10        # 失败后的退避间隔（分钟）
+_RETRY_MIN = 10        # 发送失败后的退避间隔（分钟）
+_CACHE_KEY = "digest"  # kv.json 里的当日简报缓存
+_DAY_LIMIT = 10        # 每天最多真实调用接口次数（远低于免费额度，纯粹防意外循环）
+_FRESH_HOUR = 6        # 过了这个点，昨天的版就算旧版，允许当天升级重取一次
 
 _ALAPI = "https://v3.alapi.cn/api/zaobao"
+
+
+def _today():
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def _calls_today():
+    c = _host.load("api_calls") or {}
+    return int(c.get("n") or 0) if c.get("date") == _today() else 0
+
+
+def _bump_calls():
+    """请求发出前先计数（超时也算一次），返回当日累计。"""
+    n = _calls_today() + 1
+    _host.store("api_calls", {"date": _today(), "n": n})
+    return n
 
 
 def _settings():
@@ -53,6 +76,12 @@ def _alapi_fetch(cfg):
     token = cfg.get("alapi_token")
     if not token:
         return None
+    used = _calls_today()
+    if used >= _DAY_LIMIT:
+        _host.log.warning(f"ALAPI 今日已调 {used} 次，到上限 {_DAY_LIMIT}，本次直接跳过")
+        return None
+    n = _bump_calls()
+    _host.log.info(f"ALAPI 实际调用（今日第 {n}/{_DAY_LIMIT} 次）")
     try:
         r = requests.get(_ALAPI, params={"token": token, "format": "json"}, timeout=12)
         j = r.json()
@@ -69,10 +98,47 @@ def _alapi_fetch(cfg):
         return None
 
 
-def _fmt_digest(d, title, num=None, with_weiyu=True):
+def _get_data(cfg):
+    """当天简报条目 dict：一律先吃当日缓存，实在没有才调接口。
+
+    缓存落在 kv.json（重启、bot 被守护拉起都不影响），按「今天取过」而不是「内容是哪天的」存，
+    所以凌晨取到的昨天版也算今天已有缓存，不会每问一次刷一次额度。
+    """
     now = datetime.now()
-    week = "一二三四五六日"[now.weekday()]
-    lines = [f"☀️ {title} · {now.month}月{now.day}日 星期{week}"]
+    today = _today()
+    c = _host.load(_CACHE_KEY) or {}
+    data = c.get("data") if c.get("date") == today else None
+    if data and (c.get("content_date") == today or now.hour < _FRESH_HOUR or c.get("upgrade")):
+        return data
+    stale = bool(data)
+    if not stale and time.time() < float(_host.load("next_fetch", 0) or 0):
+        return None  # 一次都没取到，且还在失败冷却里
+    d = _alapi_fetch(cfg)
+    if not d:
+        # 升级重取失败也要把「今天试过了」记下来，否则旧缓存会被反复拿去触发重试
+        if stale:
+            _host.store(_CACHE_KEY, dict(c, upgrade=True))
+        else:
+            _host.store("next_fetch", time.time() + max(60, int(cfg["cache_ttl"])))
+        return data  # 有昨天的就先给昨天的，别让早报开天窗
+    _host.store(_CACHE_KEY, {
+        "date": today,
+        "content_date": str(d.get("date") or "")[:10],
+        "data": d,
+        "upgrade": stale,
+    })
+    _host.store("next_fetch", 0)
+    return d
+
+
+def _fmt_digest(d, title, num=None, with_weiyu=True):
+    # 标题日期跟「版期」走，不是今天——万一拿的是昨天版，用户看标题就知道
+    try:
+        when = datetime.strptime(str(d.get("date") or "")[:10], "%Y-%m-%d")
+    except ValueError:
+        when = datetime.now()
+    week = "一二三四五六日"[when.weekday()]
+    lines = [f"☀️ {title} · {when.month}月{when.day}日 星期{week}"]
     news = d.get("news") or []
     if num:
         news = news[:num]
@@ -87,7 +153,7 @@ def _fmt_digest(d, title, num=None, with_weiyu=True):
 
 def _alapi_digest(cfg):
     """每日早报全文（15 条 + 微语），抓取失败返回 None。"""
-    d = _alapi_fetch(cfg)
+    d = _get_data(cfg)
     if not d:
         return None
     return _fmt_digest(d, "早报")
@@ -103,16 +169,11 @@ def cmd_news(arg, ctx):
     m = re.fullmatch(r"\s*(\d{1,2})\s*", arg or "")
     num = max(1, min(15, int(m.group(1)))) if m else cfg["num"]
 
-    key = (datetime.now().strftime("%Y-%m-%d"), num)
-    c = _cache.get(key)
-    if c and time.time() - c[0] < cfg["cache_ttl"]:
-        text = c[1]
-    else:
-        d = _alapi_fetch(cfg)
-        if not d:
-            return "ALAPI「60秒读懂世界」暂时抓取失败，稍后再试试～"
-        text = _fmt_digest(d, "60秒读懂世界", num)
-        _cache[key] = (time.time(), text)
+    # 条数只是渲染时截断，不影响取数——换个数再问也不会多调一次接口
+    d = _get_data(cfg)
+    if not d:
+        return "ALAPI「60秒读懂世界」暂时抓取失败，稍后再试试～"
+    text = _fmt_digest(d, "60秒读懂世界", num)
 
     # 单气泡直发，避免宿主按换行拆成多条
     wx = _host._caps.get("wx")

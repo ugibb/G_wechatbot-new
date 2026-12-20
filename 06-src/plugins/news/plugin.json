@@ -1,8 +1,8 @@
 {
   "name": "今日新闻 (60秒读懂世界)",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": "内置推荐",
-  "description": "统一数据源 ALAPI「60秒读懂世界」（v3.alapi.cn/api/zaobao，每日15条+微语，需 alapi_token）。①主动推送：每日定时（默认 07:00）推送到 push.targets 白名单（群名/个人名，可多个，名单内才推）；②命令触发：「/新闻」（/news、/今日新闻，可带条数如 /新闻 5）沿用 bot 现有触发规则（群内需按该群设置 @机器人或免@）；「/试推」按当前白名单立即推一轮（验证配置，不受每日一次限制）。天行/聚合/新浪通道已下线，ALAPI 无分类。",
+  "description": "统一数据源 ALAPI「60秒读懂世界」（v3.alapi.cn/api/zaobao，每日15条+微语，需 alapi_token）。①主动推送：每日定时（默认 07:00）推送到 push.targets 白名单（群名/个人名，可多个，名单内才推）；②命令触发：「/新闻」（/news、/今日新闻，可带条数如 /新闻 5）沿用 bot 现有触发规则（群内需按该群设置 @机器人或免@）；「/试推」按当前白名单立即推一轮（验证配置，不受推送时间窗口限制）。③额度：该接口每天只出一版，/新闻、定时早报、/试推共用落在 data/kv.json 的当日缓存，正常一天只调 1 次接口，重启不重取；当日实际调用次数与上限（10 次）记在插件日志。天行/聚合/新浪通道已下线，ALAPI 无分类。",
   "entry": "main.py",
   "hooks": ["on_startup"],
   "timeouts": {"command": 30},
@@ -10,7 +10,7 @@
   "settings_ui": {
     "alapi_token": {"label": "ALAPI Token", "hint": "在 alapi.cn 免费注册后，从控制台获取；留空则读 06-src/.env 的 ALAPI_TOKEN", "advanced": true, "order": 1},
     "num": {"label": "默认条数", "hint": "/新闻 不带数字时的条数（1~15）", "advanced": true, "order": 2},
-    "cache_ttl": {"label": "结果缓存（秒）", "hint": "同一天内重复触发不重复请求接口", "advanced": true, "order": 3},
+    "cache_ttl": {"label": "失败重试间隔（秒）", "hint": "成功结果按天缓存在本地不重取；这里是抓取失败后隔多久才允许再试，防止连续失败刷额度", "advanced": true, "order": 3},
     "push": {"label": "每日早报推送"},
     "push.enabled": {"label": "开启定时推送", "order": 1},
     "push.targets": {"type": "chats", "label": "推送白名单", "hint": "只有勾选的群或好友会收到早报", "order": 2},
