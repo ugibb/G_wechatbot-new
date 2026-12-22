@@ -2278,8 +2278,11 @@ def _handle_text_command_if_any(original_content: str, user_id: str,
         # === 插件系统：插件指令（冲突名在加载时已被剔除，这里只会命中插件自有指令） ===
         try:
             from plugins import _loader as _plg
-            if _plg.try_handle_command(cmd_name, cmd_arg, user_id):
+            handled, plg_note = _plg.try_handle_command(cmd_name, cmd_arg, user_id)
+            if handled:
                 return True
+            if plg_note != '没有插件接这条指令':
+                logger.warning(f'插件指令 {cmd_name} 没走通: {plg_note}')
         except Exception as _plg_err:
             logger.warning(f"插件指令执行异常: {_plg_err}")
 

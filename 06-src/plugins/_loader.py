@@ -379,30 +379,37 @@ def _after_worker():
             pass
 
 
-def try_handle_command(cmd_name: str, cmd_arg: str, user_id: str) -> bool:
-    """命中插件指令则执行并自行发送回复，返回 True=已处理。"""
+def try_handle_command(cmd_name: str, cmd_arg: str, user_id: str) -> tuple[bool, str]:
+    """命中插件指令则执行并自行发送回复，返回 (已处理, 未处理的原因)。
+
+    原因不是给人看的装饰：补发队列要靠它分清「有插件接、这次卡死了」和「压根没人接」——
+    前者值得退避重投，后者重投一万次也是沉默。以前两者都只返回 False，超时被记成
+    「没有插件接这条指令」，一条本该重发的小票就此变成死信。
+    """
+    matched, err = False, ""
     for e in scan():
         try:
             if not e.usable():
                 continue
             if (e.module is None or e.load_error) and not e.ensure_loaded():
                 continue
-            fn = e.commands.get(cmd_name)
-            if not fn:
+            if cmd_name not in e.commands:
                 continue
+            matched = True
             ctx = make_ctx(username=user_id, content=cmd_arg)
-            ret = _call_with_timeout(fn, (cmd_arg, ctx), e.timeout(cmd_name),
-                                     f"plg-{e.id}-cmd")
+            ret = _call_with_timeout(e.commands[cmd_name], (cmd_arg, ctx),
+                                     e.timeout(cmd_name), f"plg-{e.id}-cmd")
             e.on_success()
             if isinstance(ret, str) and ret.strip():
                 HOST_CAPS["send_cmd"](user_id, f"[命令]{cmd_name}", ret.strip())
-            return True
+            return True, "已处理"
         except Exception as ex:
             try:
                 e.on_fail(f"指令{cmd_name}", ex)
             except Exception:
                 pass
-    return False
+            err = f"{type(ex).__name__}: {ex}"
+    return False, (f"插件执行异常：{err}" if matched else "没有插件接这条指令")
 
 
 # ---------- 管理侧共用（_manager 用，不要求模块已加载） ----------

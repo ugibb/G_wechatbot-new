@@ -23,7 +23,7 @@
   /网关 移出去        把当前会话从 L2 路由表摘掉
 
 设置（data/settings.json，WebUI「插件管理 → inFlow 中控网关 → 设置」）：
-  enabled / base_url / token / mode / pull_interval_s / timeout_s / notify_on_error
+  enabled / base_url / token / mode / pull_interval_s / timeout_s
 """
 import logging
 import threading
@@ -43,7 +43,6 @@ _lock = threading.RLock()
 _mirror = {}                                        # chat 昵称 -> L2 路由行
 _mirror_fetched_at = 0.0
 _mirror_error = ""
-_notice_at = {}                                     # chat -> 上次提示时间
 
 _stats = {"taken": 0, "replied": 0, "silent": 0, "failed": 0}
 
@@ -67,11 +66,7 @@ DEFAULTS = {
     "mode": "mirror",
     "pull_interval_s": 30,
     "timeout_s": 8,
-    "notify_on_error": True,
 }
-
-#: 同一会话两次降级提示的最小间隔：中控挂了不该把家人的聊天刷屏
-NOTICE_COOLDOWN_S = 300
 
 
 # ---------------------------------------------------------------- 基础设施
@@ -219,19 +214,6 @@ def _match(chat, chat_wxid):
         return dict(row) if isinstance(row, dict) else None
 
 
-def _notify(chat, st, text):
-    if not st.get("notify_on_error"):
-        return
-    now = time.time()
-    if now - _notice_at.get(chat, 0) < NOTICE_COOLDOWN_S:
-        return
-    _notice_at[chat] = now
-    try:
-        _host.send_text(chat, text)
-    except Exception as e:
-        _log().warning("提示消息发送失败: %r" % (e,))
-
-
 # ---------------------------------------------------------------- 钩子
 def on_startup(host):
     global _host, _started, _puller
@@ -294,7 +276,6 @@ def on_incoming(ctx):
         _stats["failed"] += 1
         _log().warning("网关未受理（%s）: HTTP %s %s——这条交回 bot 本地回复" % (
             chat, code, err))
-        _notify(chat, st, "中控网关没接上（%s），这条我用原人设回。" % (code or "连接失败"))
         return
 
     ctx["suppress"] = True

@@ -48,7 +48,7 @@ _DEAD_DESKTOP = ("screen grab", "抓不到屏幕", "桌面不可用", "no render
 # 把「卡住」变「这次没发出去」，退避重投的账才轮得到我们来算。通道未就绪同理：启动头几秒
 # wx 还没挂上，这时判死等于把刚重启回来的补发回复丢掉。
 _SEND_WAIT = 45
-_STUCK_UI = ("发送超时", "通道未就绪")
+_STUCK_UI = ("发送超时", "通道未就绪", "执行超时")
 
 # WxMessage.type（wxbot._TYPE_MAP + _classify 的产出）→ 消息中心用的类型词表。
 # 旧表漏了 emotion/file/location/recall，这四类以前全被兜成 text。
@@ -99,7 +99,7 @@ def _dead_desktop(result: str) -> bool:
 
 
 def _defer_send(item: dict, result: str) -> bool:
-    """桌面不可用导致的发送失败：压后退避重投，别把它记成终态失败。
+    """桌面不可用／UI 卡死导致的失败：压后退避重投，别把它记成终态失败。
 
     等有人把会话桌面接回来（重连 RDP / 解锁）就能自动补上，用户看到的不再是永远沉默。
     超过 2 小时的回复已经不合时宜，那时宁可让它失败在队列里可查。
@@ -109,8 +109,8 @@ def _defer_send(item: dict, result: str) -> bool:
     if age > _SEND_MAX_AGE or tries >= len(_SEND_BACKOFF):
         return False
     delay = _SEND_BACKOFF[tries]
-    if item.get("kind") == "welcome_card":
-        # 图片回显比文本慢得多（实测滞后 3 分钟）：welcome 重投至少隔 180s，
+    if item.get("kind") in ("welcome_card", "plugin_cmd"):
+        # 图片回显比文本慢得多（实测滞后 3 分钟）：这类重投至少隔 180s，
         # 给首张的 [图片] 回显赶在闸门前落库，别把「没等到确认」变成给用户发两遍。
         delay = max(180, delay)
     why = str(result or "").strip()[:40] or "桌面不可用"
@@ -1756,9 +1756,8 @@ def _cmd_plugin(item: dict) -> tuple[bool, str]:
         return False, "缺少指令或联系人"
     try:
         from plugins import _loader as _plg
-        if _plg.try_handle_command(cmd, arg, who):
-            return True, f"已执行 {cmd}"
-        return False, "没有插件接这条指令"
+        handled, note = _plg.try_handle_command(cmd, arg, who)
+        return (True, f"已执行 {cmd}") if handled else (False, note)
     except Exception as e:
         return False, f"指令执行失败: {e}"
 
@@ -1787,7 +1786,10 @@ def _process_outbox() -> None:
                 ok, result = False, f"未知指令：{kind}"
         except Exception as e:
             ok, result = False, str(e)
-        if not ok and kind in ("send", "welcome_card") and _retryable_send(result) and _defer_send(item, str(result)):
+        if not ok and kind in ("send", "welcome_card", "plugin_cmd") \
+                and _retryable_send(result) and _defer_send(item, str(result)):
+            # plugin_cmd 只在「卡住／桌面没了」时重投：那种状态下小票根本发不出去，
+            # 谈不上重复；插件自己跑通了指令就返回 ok，不会进到这里。
             continue
         store.complete_outbox(item["id"], ok=ok, result=str(result))
 
